@@ -4,6 +4,8 @@
    → 그 칸을 누르면 오른쪽에 나오는 완료자 목록(1줄 = 예약 1건)에서 줄마다 '완료 N' · 손님 표시 읽기 → 닫기
    로그인은 POS 메인 PC에서 사람이 한 번 해 둔 상태(state.json)를 씀 (naver-login/login.mjs)
    같은 손님인지 맞춰 보려고 이름 · 전화 뒷자리를 읽지만 바로 알아볼 수 없는 값으로 바꾸고 원래 글은 버림 — 저장 · 기록하지 않음
+   (2026-11-29 그룹웨어 서버 — 서버에서는 '정보보기 인증'이 없어 이름 가운데 · 전화 앞 · 가운데가 * — '안*희' · '***-****-2498' 도 읽음.
+    입장 전 확정 칸 목록의 '신규예약' · '취소 N' 만 있는 손님(완료 0)도 읽음 — 오늘 실시간 신규방문자, 사장님)
    공개 저장소라 기록에는 칸 수 · 같음/다름만 남김 (인원 숫자 · 상품 이름 · 사업장 번호 없음)
    ============================================================ */
 import { createHash, randomBytes } from "node:crypto";
@@ -12,12 +14,18 @@ import type { NaverCellRead } from "@report/core";
 import { mask, say } from "./okpos";
 
 export const NAVER_PARTNER = "https://partner.booking.naver.com/";
+/** 목록 카드의 손님 표시 — '완료 7' · '완료 3, 취소 2' · '취소 2'(완료 없음) · '신규예약'(처음 예약) → 완료 수 (없으면 0) */
+const BADGE_RE = "^(?:완료\\s*(\\d+)(?:\\s*[,·]\\s*(?:취소|노쇼)\\s*\\d+)*|(?:취소|노쇼)\\s*\\d+(?:\\s*[,·]\\s*(?:취소|노쇼)\\s*\\d+)*|신규\\s*예약)$";
+/** 목록이 열렸는지 볼 때 — '완료 N' 또는 '신규예약' (취소만인 글은 탭 숫자와 헷갈려 빼고 봄) */
+const OPEN_RE = "^(?:완료\\s*\\d+(?:\\s*[,·]\\s*(?:취소|노쇼)\\s*\\d+)*|신규\\s*예약)$";
 const pause = (min = 800, max = 1600) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
 const DATE_RE = "(\\d{4})\\.\\s*(\\d{1,2})\\.\\s*(\\d{1,2})\\.";
 
 export class NaverBook {
-  /** 손님 표시를 만들 때 섞는 값 — 실행마다 새로, 어디에도 남기지 않음 */
+  /** 손님 표시를 만들 때 섞는 값 — 실행마다 새로(부르는 쪽이 하루 같은 값을 줄 수 있음 — 그룹웨어 15분 수집, 메모리에만), 어디에도 남기지 않음 */
   private salt = randomBytes(16).toString("hex");
+  /** 지금 칸 표시(data-nv)를 붙인 칸 — 이용완료 · 확정 */
+  private label: "완료" | "확정" = "완료";
   private biz = "";
   private date = "";
   private told = false;
@@ -31,7 +39,7 @@ export class NaverBook {
     readonly page: Page,
   ) {}
 
-  static async open(statePath: string): Promise<NaverBook> {
+  static async open(statePath: string, opts: { salt?: string } = {}): Promise<NaverBook> {
     const browser = await chromium.launch();
     const ua = (await browser.newPage().then(async (p) => {
       const u = await p.evaluate(() => navigator.userAgent);
@@ -45,7 +53,9 @@ export class NaverBook {
       say(`[알림창] ${mask(d.message()).slice(0, 80)}`);
       await d.accept().catch(() => {});
     });
-    return new NaverBook(browser, ctx, page);
+    const nb = new NaverBook(browser, ctx, page);
+    if (opts.salt) nb.salt = opts.salt;
+    return nb;
   }
 
   close() {
@@ -136,8 +146,11 @@ export class NaverBook {
 
   /** 회차 칸마다 (상품 · 시각 · 이용완료) — 칸 위치로 상품 열과 시각을 찾음. 누를 칸에는 표시(data-nv)를 붙임 */
   async readCells(label: "완료" | "확정" = "완료"): Promise<{ cells: (Omit<NaverCellRead, "first"> & { key: number })[]; rows: number; headers: string[] }> {
+    this.label = label;
     const r = (await this.page.evaluate(`(() => {
       const LABEL = ${JSON.stringify(label)};
+      // 앞서 붙인 칸 표시는 지움 (이용완료 칸을 읽은 뒤 확정 칸을 읽을 때 같은 번호가 둘 되지 않게)
+      for (const el of document.querySelectorAll("[data-nv]")) el.removeAttribute("data-nv");
       const leaf = (el) => !el.children.length || [...el.children].every((c) => !(c.innerText || "").trim());
       const box = (el) => el.getBoundingClientRect();
       const txt = (el) => (el.innerText || "").trim();
@@ -200,7 +213,7 @@ export class NaverBook {
         await this.closePanel();
         await this.gotoDate(this.date);
       }
-      await this.readCells();
+      await this.readCells(this.label);
       cell = p.locator(`[data-nv="${key}"]`).first();
       if (!(await cell.count())) throw new Error("칸을 다시 못 찾음");
     }
@@ -208,7 +221,7 @@ export class NaverBook {
     // 예약이 1건뿐인 칸 → 그 예약 상세가 열림. 같은 상품의 목록 주소(상품번호 · 이용완료 조건)를 알면 시각만 바꿔 목록을 바로 엶
     if (!(await this.panelCount()) && /\/bookings\/\d+/.test(p.url())) {
       // 같은 상품 번호를 모르면 (그 상품이 모두 1건 칸) 상품번호 없이 그 시각 이용완료 목록 — 두 상품은 시간이 겹치지 않음
-      const q = this.listQuery.get(product) || [...this.listQuery.values()].map((x) => ({ ...x, item: "" }))[0];
+      const q = this.listQuery.get(`${this.label}|${product}`) || [...this.listQuery].filter(([k]) => k.startsWith(`${this.label}|`)).map(([, x]) => ({ ...x, item: "" }))[0];
       if (!q || !hm) throw new Error("예약 1건 칸 — 목록 주소를 아직 모름");
       const u = new URL(q.base);
       if (q.item) u.searchParams.set("bizItemId", q.item);
@@ -229,7 +242,7 @@ export class NaverBook {
       await this.closePanel();
       await this.enter(this.biz);
       await this.gotoDate(this.date);
-      await this.readCells();
+      await this.readCells(this.label);
       await this.pressCell(key);
     }
     // 목록 주소의 상품번호 · 이용완료 조건을 상품별로 알아 둠 (1건 칸에 씀)
@@ -238,7 +251,7 @@ export class NaverBook {
         const u = new URL(p.url());
         const item = u.searchParams.get("bizItemId");
         const status = u.searchParams.get("status");
-        if (item && status && product) this.listQuery.set(product, { base: `${u.origin}${u.pathname}`, item, status });
+        if (item && status && product) this.listQuery.set(`${this.label}|${product}`, { base: `${u.origin}${u.pathname}`, item, status });
       } catch {
         /* 주소 모양이 다르면 건너뜀 */
       }
@@ -259,7 +272,7 @@ export class NaverBook {
         const out = [];
         for (const el of document.querySelectorAll("body *")) {
           if (!leaf(el)) continue;
-          const m = txt(el).match(/^완료\\s*(\\d+)(?:\\s*[,·]\\s*(?:취소|노쇼)\\s*\\d+)*$/);
+          const m = txt(el).match(new RegExp(${JSON.stringify(BADGE_RE)}));
           if (!m || el.closest("[role=tab], [role=tablist]")) continue;
           const r = el.getBoundingClientRect();
           if (!r.width || r.left < window.innerWidth * 0.45) continue;
@@ -277,11 +290,12 @@ export class NaverBook {
           if (card) {
             const leaves = [...card.querySelectorAll("*")].filter((x) => leaf(x) && txt(x));
             const at = leaves.indexOf(el);
-            for (let i = at - 1; i >= 0; i--) { const t = txt(leaves[i]); if (t.length <= 20 && !/\\d/.test(t) && !/^(완료|노쇼|확정|취소|신청|이용완료|예약번호)/.test(t)) { name = t; break; } }
-            const ph = txt(card).match(/01\\d[-\\s.]?[\\d*]{3,4}[-\\s.]?(\\d{4})/);
+            for (let i = at - 1; i >= 0; i--) { const t = txt(leaves[i]); if (t.length <= 20 && !/\\d/.test(t) && !/^(완료|노쇼|확정|취소|신청|신규|이용완료|예약번호)/.test(t)) { name = t; break; } }
+            // 전화 뒷자리 — '010-1234-2498' · 서버에서 가린 '***-****-2498' 모두
+            const ph = txt(card).match(/(?:01\\d|\\*{2,3})[-\\s.]?[\\d*]{3,4}[-\\s.]?(\\d{4})/);
             if (ph) tel = ph[1];
           }
-          out.push({ id: id || "y" + Math.round(r.top + window.scrollY), n: Number(m[1]), raw: name || tel ? name + "|" + tel : "", hasName: !!name, hasTel: !!tel });
+          out.push({ id: id || "y" + Math.round(r.top + window.scrollY), n: m[1] ? Number(m[1]) : 0, raw: name || tel ? name + "|" + tel : "", hasName: !!name, hasTel: !!tel });
         }
         // 목록을 아래로 (스크롤 되는 칸)
         let sc = null;
@@ -344,9 +358,9 @@ export class NaverBook {
     return this.page.evaluate(`[...document.querySelectorAll("body *")].filter((el) => !el.children.length && /^\\d+회차$/.test((el.innerText || "").trim()) && el.getBoundingClientRect().width > 0).length`) as Promise<number>;
   }
 
-  /** 오른쪽에 보이는 '완료 N' 글 수 (목록이 열려 있나) */
+  /** 오른쪽에 보이는 '완료 N' · '신규예약' 글 수 (목록이 열려 있나) */
   private panelCount(): Promise<number> {
-    return this.page.evaluate(`[...document.querySelectorAll("body *")].filter((el) => !el.children.length && /^완료\\s*\\d+(?:\\s*[,·]\\s*(?:취소|노쇼)\\s*\\d+)*$/.test((el.innerText || "").trim()) && el.getBoundingClientRect().left > window.innerWidth * 0.45 && el.getBoundingClientRect().width > 0).length`) as Promise<number>;
+    return this.page.evaluate(`(() => { const re = new RegExp(${JSON.stringify(OPEN_RE)}); return [...document.querySelectorAll("body *")].filter((el) => !el.children.length && re.test((el.innerText || "").trim()) && el.getBoundingClientRect().left > window.innerWidth * 0.45 && el.getBoundingClientRect().width > 0).length; })()`) as Promise<number>;
   }
 
   /** 완료자 목록 닫기 — Esc · 닫기 단추 · 목록 오른쪽 위의 작은 단추 차례로, 닫힐 때까지 */
