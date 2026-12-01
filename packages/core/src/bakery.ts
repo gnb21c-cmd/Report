@@ -323,7 +323,7 @@ export const BREAD_ORDER: readonly string[] = [
   "시나몬롤",
   "메가모카번", // 표: 메가번
   // 초코바게트 — 11-05 까지 만들고 단종 (2026-11-05 사장님: 목록에서 지움 · breadNames.ts DISCONTINUED)
-  "피칸무화과베이글",
+  // 피칸무화과베이글 — 12-01 까지 만들고 단종 (2026-12-01 사장님: 목록에서 지움 · breadNames.ts DISCONTINUED)
   "먹물트리플치즈",
   "구수한만능감자빵",
   "흑미로만든수수부꾸미", // 표: 수수부꾸미
