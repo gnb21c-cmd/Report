@@ -188,9 +188,9 @@ export function firebaseSource(cfg: FirebaseConfig, board: string): Source {
       return { counts: deskEventsFrom(docs), revisit: deskRevisitOkFrom(docs) };
     },
     // 재방문 성공 지금 (2026-10-27) — 키즈 실시간과 같은 현황 글 하나 · 오늘 것만
-    async deskOkNow() {
+    async deskLiveToday() {
       const { live } = await deskLiveNow();
-      return live && live.revisit && live.day === todayKst() ? { ...live.revisit, asOf: live.at } : null;
+      return live && live.day === todayKst() ? live : null;
     },
     async deskEventDay(date) {
       const res = await fetch(`${base(cfg, board)}/${DESK_STATS}/${DESK_EVENT_PREFIX}${date}?key=${cfg.apiKey}`, { cache: "no-store" });

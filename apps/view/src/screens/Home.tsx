@@ -4,7 +4,7 @@
    ② 오른쪽: 바리스타 · 베이커리 · 키친 · 키즈입장 · 기타 — 왼쪽 상자 높이를 다섯으로 나눈 긴 상자, 금액은 원 단위 (→ 섹터 상세)
       위치는 마감 전 · 후 모든 날 같게. 글자는 칸에 맞춰(줄 바꿈 · 잘림 없이) 가능한 크게
    ③ 당월 매출 합계 · 전년 동기간 매출 합계 / OO년 총 매출 합계 (→ 누계 상세, 해는 마감일 따라)
-   ④ 키즈 입장 4칸 한 줄 (가운데 정렬): 입장권 판매 총 수량 · 네이버판매 (中 신규 n장) · 현장판매 · 이벤트 무료입장 (→ 각 상세)
+   ④ 키즈 칸 (2026-12-01 사장님 — 그룹웨어와 같게): 띠 '아스타나키즈 (예정) 총 이용자수' + 네이버 판매 · 신규예약 · 현장 판매 · 작년 같은 날 (→ 각 상세)
       오늘(마감 전)만 첫 칸이 '오늘 현재 팔린 수량 (업데이트 시간기준)' → 누르면 키즈 실시간 (2026-10-16 — 키즈 POS 통합데스크의 지금 현황: 네이버 · 열쇠 · 입장료)
       지난 날(마감된 실적)은 '입장권 판매 총 수량' 숫자만 — 누를 수 없고 아래 글 없음 (근무자 오해 막음, 2026-10-25 사장님)
    ⑤ 카페 소비 인원 · 1인 평균소비 · 재방문 분석 세 칸 (설문조사 칸 자리, 2026-11-14 사장님) (소비 인원 → 상세) — 이름은 2026-10-13 사장님 지시 (예전 '카페아스타나 방문인원')
@@ -17,7 +17,7 @@ import { WeatherPanel } from "../ui/WeatherPanel";
 import { studyMemo, studyRead } from "../data/firebase";
 import { LiveWarn, useLive } from "../ui/Live";
 import { useFit } from "../ui/fit";
-import { addDays, BOXES, changePct, comparable, count, hasData, holidayName, kidsTickets, money, revisitOkLine, type DeskRevisitOk, todayKst, pct, SETTLE_LABEL, shortLabel, STORE_LABEL, surveyList, surveyRanked, won, type BoxKey, type CashSummary, type Dashboard, type DayKinds, type DayWeather, type Metrics, type RevisitStudy, type SettleKind, type SurveyDoc } from "@report/core";
+import { addDays, BOXES, changePct, comparable, count, hasData, holidayName, kidsTickets, money, revisitOkLine, type DeskRevisitOk, todayKst, pct, SETTLE_LABEL, shortLabel, STORE_LABEL, surveyList, surveyRanked, won, type BoxKey, type CashSummary, type Dashboard, type DayKinds, type DayWeather, type KidsBand, type Metrics, type RevisitStudy, type SettleKind, type SurveyDoc } from "@report/core";
 
 export type View =
   | { name: "home" }
@@ -70,7 +70,7 @@ export const BOX_LABEL: Record<BoxKey, string> = { 바리스타: "바리스타",
 
 export type Settle = { total: number; by: Record<SettleKind, number>; days: number };
 
-export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisitOk }: { d: Dashboard; open: Open; weather?: DayWeather; cash?: CashSummary; cashFrom?: string | null; settle?: Settle; revisitOk?: DeskRevisitOk | null; surveys?: SurveyDoc | null }) {
+export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisitOk, band }: { d: Dashboard; open: Open; weather?: DayWeather; cash?: CashSummary; cashFrom?: string | null; settle?: Settle; revisitOk?: DeskRevisitOk | null; surveys?: SurveyDoc | null; band?: KidsBand }) {
   const day = d.day;
   const nothing = day.has.cafe + day.has.kids === 0;
   const hol = holidayName(d.date);
@@ -112,48 +112,9 @@ export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisi
         <SectorBars d={d} open={open} />
       </div>
 
-      {/* 키즈 입장 4칸 한 줄 (섹터 바로 아래) — 이름 · 장수 모두 가운데. 네이버 아래 회색 '(中 신규 41장)', 네 칸 같은 크기 */}
-      <div className="stats four">
-        {live?.today ? (
-          <button className="stat tap" onClick={() => open({ name: "kidsLive" })} title="키즈 실시간 — 통합데스크 지금 현황">
-            <div className="stat-label">
-              오늘 현재
-              <br />
-              팔린 수량
-            </div>
-            <div className="stat-value">{count(kidsTickets(day), "장")}</div>
-            <span className="note">(업데이트 시간기준)</span>
-          </button>
-        ) : (
-          <div className="stat">
-            <div className="stat-label">
-              입장권 판매
-              <br />총 수량
-            </div>
-            <div className="stat-value">{count(kidsTickets(day), "장")}</div>
-            <span className="note">{ok ? `재방문 ${count(ok.n, "장")} (現누적 ${count(ok.total, "장")})` : ""}</span>
-          </div>
-        )}
-        <button className="stat tap" onClick={() => open({ name: "naver" })} title={day.newKnown ? "" : day.naverInput ? "지난 자료" : day.has.kids ? "입력 전 · POS 추정" : "입력 전"}>
-          <div className="stat-label">네이버판매</div>
-          <div className="stat-value">{count(day.naver, "장")}</div>
-          <span className="note">{live?.provisional.includes("naver") ? "(입장한 것만)" : day.newKnown ? `(中 신규 ${count(day.newVisitors, "장")})` : ""}</span>
-        </button>
-        <button className="stat tap" onClick={() => open({ name: "kids", key: "walkIn" })}>
-          <div className="stat-label">현장판매</div>
-          <div className="stat-value">{count(day.walkIn, "장")}</div>
-          <span className="note" />
-        </button>
-        <button className="stat tap" onClick={() => open({ name: "kids", key: "eventFree" })}>
-          <div className="stat-label">
-            이벤트
-            <br />
-            무료입장
-          </div>
-          <div className="stat-value">{count(day.eventFree, "장")}</div>
-          <span className="note" />
-        </button>
-      </div>
+      {/* 키즈 칸 (섹터 바로 아래) — 그룹웨어 '오늘 실시간정보' 아스타나키즈 칸과 같게 (2026-12-01 사장님: 이벤트 무료입장은 이제 없음 · kidsBand.ts)
+          띠 '… 아스타나키즈 (예정) 총 이용자수' + 네이버 판매(완료 · 입장전) · 네이버 신규예약 · 현장 판매 · 작년 같은 날 */}
+      {band && <KidsBandRow b={band} open={open} okLine={ok && !band.live ? `재방문 ${count(ok.n, "장")} (現누적 ${count(ok.total, "장")})` : ""} />}
 
       {/* 그날 정보 — 카페 소비 인원 · 1인 평균소비 · 설문조사 세 칸 (키즈 입장 4칸 아래, 2026-10-13 사장님 지시로 순서 바꿈, 설문조사 2026-10-14) */}
       <div className="stats three trio">
@@ -479,3 +440,69 @@ function SurveySheet({ doc, list, onClose }: { doc: SurveyDoc | null; list: Retu
   );
 }
 
+/** 키즈 칸 — 그룹웨어 '오늘 실시간정보' 아스타나키즈 칸과 같은 모양 (2026-12-01 사장님 · packages/core/src/kidsBand.ts)
+    오늘: 띠 = 예정 총 이용자수(지금까지 이용 + 입장 전 예약) · 지난 날: 총 이용자수 */
+function KidsBandRow({ b, open, okLine }: { b: KidsBand; open: Open; okLine: string }) {
+  const n = (x: number) => x.toLocaleString("ko-KR");
+  const WD = "일월화수목금토";
+  const ymd = `${b.date.slice(2, 4)}년 ${Number(b.date.slice(5, 7))}월 ${Number(b.date.slice(8, 10))}일`;
+  const lyD = `${Number(b.ly.date.slice(5, 7))}.${Number(b.ly.date.slice(8, 10))} ${WD[new Date(`${b.ly.date}T00:00:00Z`).getUTCDay()]}`;
+  const naverAll = b.naverDone + (b.pending ?? 0);
+  const sub = b.live
+    ? `(현재 이용완료 ${n(b.done)}명${b.eventFree ? ` · 이벤트 무료 ${n(b.eventFree)}명 포함` : ""}${b.pending == null ? " · 입장 전 예약 수 모름" : ""})`
+    : b.eventFree
+      ? `(이벤트 무료 ${n(b.eventFree)}명 포함)`
+      : "";
+  return (
+    <div className="kb">
+      <button className="stat tap kb-head" onClick={() => open(b.live ? { name: "kidsLive" } : { name: "naver" })} title={b.live ? "키즈 실시간 — 통합데스크 지금 현황" : ""}>
+        <span className="kb-when">
+          {ymd} 아스타나키즈 {b.live ? "예정 " : ""}총 이용자수
+        </span>
+        <b className="stat-value kb-big">{n(b.planned)}명</b>
+        {sub && <span className="kb-now">{sub}</span>}
+        {okLine && <span className="kb-now">{okLine}</span>}
+      </button>
+      <div className="stats four">
+        <button className="stat tap" onClick={() => open({ name: "naver" })}>
+          <div className="stat-label">
+            네이버
+            <br />
+            판매
+          </div>
+          <div className="stat-value">{n(naverAll)}장</div>
+          <span className="note">{b.live ? (b.pending == null ? "(입장한 것만)" : `완료 ${n(b.naverDone)} · 입장전 ${n(b.pending)}`) : ""}</span>
+        </button>
+        <button className="stat tap" onClick={() => open({ name: "naver" })}>
+          <div className="stat-label">
+            네이버
+            <br />
+            신규예약
+          </div>
+          <div className="stat-value">{b.newV == null ? "—" : `${n(b.newV)}장`}</div>
+          <span className="note">{b.newV == null ? "" : b.live ? "입장전 포함" : ""}</span>
+        </button>
+        <button className="stat tap" onClick={() => open({ name: "kids", key: "walkIn" })}>
+          <div className="stat-label">
+            현장
+            <br />
+            판매
+          </div>
+          <div className="stat-value">{n(b.walkIn)}장</div>
+          <span className="note" />
+        </button>
+        <div className="stat">
+          <div className="stat-label">
+            <span>
+              작년 같은 날
+              <br />
+              <small className="kb-ly-d">({lyD})</small>
+            </span>
+          </div>
+          <div className="stat-value kb-ly">{b.ly.people == null ? "—" : `${n(b.ly.people)}명`}</div>
+          <span className="note">{b.ly.monthPeople == null ? "" : `${Number(b.ly.month.slice(5, 7))}월 합계 ${n(b.ly.monthPeople)}명`}</span>
+        </div>
+      </div>
+    </div>
+  );
+}

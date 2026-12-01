@@ -1,7 +1,7 @@
 /* 매출 보고 앱 (B) — 설치한 폰 누구나 봄 (로그인 없음)
    첫 화면: 달력 띠 + 대시보드 → 상자를 누르면 상세 → 뒤로(폰의 뒤로 버튼도 됨) */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, applySettings, Board, cashBook, cashOnDay, closedDay, dashboard, dayStage, LIVE_SHOW_FROM, liveReport, liveShowToday, liveStale, mergeLive, msUntilKst, settlements, todayKst, withDeskEvents, type CashPart, type DayReport, type LiveKind } from "@report/core";
+import { addDays, applySettings, Board, cashBook, cashOnDay, closedDay, dashboard, dayStage, deskPending, kidsBand, LIVE_SHOW_FROM, liveReport, liveShowToday, liveStale, mergeLive, msUntilKst, settlements, todayKst, withDeskEvents, type CashPart, type DayReport, type LiveKind } from "@report/core";
 import { LiveCtx, LiveNote, type LiveState } from "./ui/Live";
 import { useData } from "./data/useData";
 import { CalendarStrip } from "./ui/CalendarStrip";
@@ -122,6 +122,8 @@ export function App() {
   const to = liveTop || closed;
   const lv = lives.get(date);
   const stage = dayStage(date, today);
+  // 첫 화면 키즈 칸 (그룹웨어와 같게 — 2026-12-01 사장님): 오늘은 통합데스크 1분 현황으로 입장 전 예약까지 '예정 총 이용자수'
+  const band = kidsBand(board, date, stage === "live", stage === "live" ? deskPending(d.deskNaver, today, board.day(date).naver, new Date(now)) : null);
   // 오늘은 마감 전 · 어제가 아직 확정 전(아침 10시 전)이면 '확정 전' — 둘 다 비교(▲▼)를 숨김
   const liveState: LiveState | null =
     stage === "live" || date > closed
@@ -175,7 +177,7 @@ export function App() {
           {d.error && <div className="banner">{d.error}</div>}
         </header>
         <main className={`content${d.syncing ? " busy" : ""}`}>
-          {d.phase === "loading" && !d.reports.length ? <p className="empty">자료를 받는 중입니다…</p> : <Home d={dashboard(board, date, liveState?.today ? { cumTo: addDays(date, -1) } : {})} open={open} weather={d.weather[date]} cash={cashDay?.sum} cashFrom={cashDay?.carriedFrom} settle={settlements(cashParts, `${date.slice(0, 4)}-01-01`, date)} surveys={d.surveys} revisitOk={d.deskOk} />}
+          {d.phase === "loading" && !d.reports.length ? <p className="empty">자료를 받는 중입니다…</p> : <Home d={dashboard(board, date, liveState?.today ? { cumTo: addDays(date, -1) } : {})} open={open} weather={d.weather[date]} cash={cashDay?.sum} cashFrom={cashDay?.carriedFrom} settle={settlements(cashParts, `${date.slice(0, 4)}-01-01`, date)} surveys={d.surveys} revisitOk={d.deskOk} band={band} />}
         </main>
       </div>
     </LiveCtx.Provider>
