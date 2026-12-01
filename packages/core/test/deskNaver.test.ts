@@ -70,6 +70,14 @@ describe("통합데스크 현황 → 마감 전 네이버 칸", () => {
     expect(deskNaverPart(desk({ products: [] }), "2026-10-19", now).part).not.toBe(null);
   });
 
+  it("낮 상품 새 이름 '주간 1시간 50분 입장권'(2026-12-01 사장님 — 예전 '평일 무제한 / 휴일 1시간 50분 입장권')도 보고 기준 · 바꾸는 날 두 이름이 섞여도 됨", () => {
+    const r = deskNaverPart(desk({ products: [{ name: "주간 1시간 50분 입장권", done: 4 }, { name: "야간자유 입장권", done: 1 }] }), "2026-10-19", now);
+    expect(r.why).toBe("");
+    expect(r.part).toEqual(part({ "10:00": 2, "19:00": 3 }));
+    const mixed = deskNaverPart(desk({ products: [{ name: "평일 무제한 / 휴일 1시간 50분 입장권", done: 2 }, { name: "주간 1시간 50분 입장권", done: 2 }, { name: "야간자유 입장권", done: 1 }] }), "2026-10-19", now);
+    expect(mixed.part).toEqual(part({ "10:00": 2, "19:00": 3 }));
+  });
+
   it("10:00 전 · 19:30 뒤는 끝 칸에 더함 (2026-10-29) — 30분 칸이 아닌 시각(12:15)에 장수가 있으면 안 씀 · 0 이면 됨", () => {
     expect(deskNaverPart(desk({ slots: [{ t: "09:30", done: 1, conf: 0, left: 0, cap: 10 }] }), "2026-10-19", now).part).toEqual(part({ "10:00": 1 }));
     expect(deskNaverPart(desk({ slots: [{ t: "12:15", done: 1, conf: 0, left: 0, cap: 10 }] }), "2026-10-19", now).part).toBe(null);

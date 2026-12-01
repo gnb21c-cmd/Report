@@ -6,11 +6,14 @@ const slot = (t: string) => NAVER_SLOTS.indexOf(t);
 describe("네이버 예약 자동 수집 — 읽은 칸 → A 네이버 칸", () => {
   it("판매입장권은 평일 무제한 · 야간자유 입장 두 상품만", () => {
     expect(isNaverTicketProduct("평일 무제한 / 휴일 1시간 50분 입장권")).toBe(true);
+    expect(isNaverTicketProduct("주간 1시간 50분 입장권")).toBe(true); // 2026-12-01 사장님 — 낮 상품 새 이름
+    expect(isNaverTicketProduct("주간 1시간50분 입장권")).toBe(true); // 띄어쓰기가 달라도
     expect(isNaverTicketProduct("야간자유 입장권")).toBe(true);
     expect(isNaverTicketProduct("[평일] 단체 입장")).toBe(false);
     expect(isNaverTicketProduct("열쇠분실[미반납]")).toBe(false);
     expect(isNaverTicketProduct("10시 매진 시 추가 입장")).toBe(false);
     expect(isNaverTicketProduct("~26.3.31 1h 평일 무제한")).toBe(false); // 지난 상품
+    expect(isNaverTicketProduct("~26.12.31 주간 1시간 50분 입장권")).toBe(false); // 지난 상품 (새 이름도)
   });
 
   it("시각 글 → HH:MM (오전 · 오후 · 낮 12시)", () => {
