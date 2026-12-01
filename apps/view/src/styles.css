@@ -2266,3 +2266,46 @@ button.quad-box {
 .study-hol {
   color: var(--sun);
 }
+
+/* ---------- 첫 화면 키즈 칸 — 그룹웨어 '오늘 실시간정보' 아스타나키즈 칸과 같게 (2026-12-01 사장님 · Home.tsx KidsBandRow) ---------- */
+.kb {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.kb > .stats.four {
+  margin-top: 0;
+}
+.stat.kb-head {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  column-gap: 8px;
+  row-gap: 0;
+  text-align: center;
+  padding: 8px 12px;
+}
+.kb-when {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 14px;
+}
+.stat-value.kb-big {
+  font-size: 20px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.kb-now {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.kb-ly-d {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.stat-value.kb-ly {
+  opacity: 0.8;
+}

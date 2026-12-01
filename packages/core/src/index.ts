@@ -33,3 +33,4 @@ export * from "./deskRental";
 export * from "./work";
 export * from "./revisitStudy";
 export * from "./eventMeal";
+export * from "./kidsBand";

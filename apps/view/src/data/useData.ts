@@ -1,8 +1,8 @@
 /* 자료 받기 상태 — 체험판이면 가짜 자료, 아니면 설치 주소의 열쇠로 클라우드에서
    → 폰 저장소 → 새로 온 것만 받기 */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { addDays, cleanSettings, cleanSurveys, LIVE_FROM, newerRevisitOk, sampleReports, sampleSurveys, sampleUntilYesterday, sum, todayKst, type DayReport, type DeskRevisitOk, type LiveDoc, type ReportSettings, type StorePart, type SurveyDoc, type WeatherKey, type WeatherMap } from "@report/core";
-import { boardKey, firebaseConfig, firebaseSource } from "./firebase";
+import { addDays, cleanSettings, cleanSurveys, LIVE_FROM, newerRevisitOk, type DeskNaverNow, sampleReports, sampleSurveys, sampleUntilYesterday, sum, todayKst, type DayReport, type DeskRevisitOk, type LiveDoc, type ReportSettings, type StorePart, type SurveyDoc, type WeatherKey, type WeatherMap } from "@report/core";
+import { boardKey, deskLiveNow, firebaseConfig, firebaseSource } from "./firebase";
 import type { OfficeStatus, Source } from "./source";
 import demoWeatherRaw from "./demoWeather.json";
 import { clearCached, loadCached, local, saveCached } from "./cache";
@@ -30,6 +30,8 @@ export interface DataState {
   deskEvents: Record<string, number>;
   /** 재방문 성공 (돈까스 쿠폰) 날마다 · 누적 — 통합데스크 이벤트 글(20:00) · 현황 글(오늘)에서 더 늦게 센 것 (2026-10-27 사장님, 지난 날 '입장권 판매 총 수량' 카드) */
   deskOk: DeskRevisitOk | null;
+  /** 통합데스크 현황의 오늘 네이버 이용완료 · 확정(입장 전) — 첫 화면 키즈 칸 '예정 총 이용자수' (2026-12-01 · 폰에 쌓지 않음) */
+  deskNaver: DeskNaverNow | null;
 }
 
 const SYNCED = "report.syncedAt";
@@ -113,6 +115,7 @@ export function useData() {
     surveys: __DEMO__ ? sampleSurveys(todayKst()) : cleanSurveys(local.get<SurveyDoc>(SURVEYS)),
     deskEvents: __DEMO__ ? {} : local.get<Record<string, number>>(DESK_EVENTS) || {},
     deskOk: __DEMO__ ? demoRevisitOk(todayKst()) : local.get<DeskRevisitOk>(DESK_OK) || null,
+    deskNaver: null,
     // 체험판: 첫 수집 시각(10:15) 뒤에만 오늘 마감 전 숫자
     live: __DEMO__ ? (new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16) >= LIVE_FROM ? { [todayKst()]: demoLive(todayKst()) } : {}) : cachedLive(),
   }));
@@ -127,8 +130,12 @@ export function useData() {
     const got = await Promise.all(days.map((d) => src.live(d).then((x) => ({ ok: true, x }), () => ({ ok: false, x: null }))));
     // 오늘 이벤트 입장 수 (통합데스크가 20:00 · 뒤에 바뀌면 다시 씀) — 문서 하나
     const ev = await src.deskEventDay(today).catch(() => null);
-    // 재방문 성공 지금 (통합데스크 현황 글 · 오늘 것만 · 2026-10-27)
-    const okNow = await src.deskOkNow().catch(() => null);
+    // 통합데스크 현황 글 (오늘 것만) — 재방문 성공 지금(2026-10-27) · 네이버 입장 전 예약(첫 화면 키즈 칸, 2026-12-01)
+    const dl = await src.deskLiveToday().then(
+      (x) => ({ ok: true, x }),
+      () => ({ ok: false, x: null }),
+    );
+    const okNow = dl.x && dl.x.revisit ? { ...dl.x.revisit, asOf: dl.x.at } : null;
     set((p) => {
       const live = Object.fromEntries(days.map((d, i) => [d, got[i].ok ? got[i].x : p.live[d] ?? null]));
       local.set(LIVE, live);
@@ -139,7 +146,9 @@ export function useData() {
       }
       const deskOk = newerRevisitOk(p.deskOk, okNow);
       if (deskOk !== p.deskOk) local.set(DESK_OK, deskOk);
-      return { ...p, live, deskEvents, deskOk };
+      // 받기에 실패했으면(인터넷 끊김) 갖고 있던 것 그대로
+      const deskNaver = !dl.ok ? p.deskNaver : dl.x ? { day: dl.x.day, at: dl.x.at, done: dl.x.naver.done, conf: dl.x.naver.conf } : null;
+      return { ...p, live, deskEvents, deskOk, deskNaver };
     });
   }, [picked]);
 
@@ -204,6 +213,15 @@ export function useData() {
       clearInterval(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 체험판: 통합데스크 체험판 현황(오늘로 옮긴 것)의 네이버 숫자 — 첫 화면 키즈 칸 '입장 전'
+  useEffect(() => {
+    if (!__DEMO__) return;
+    deskLiveNow().then(
+      ({ live }) => live && set((p) => ({ ...p, deskNaver: { day: live.day, at: live.at, done: live.naver.done, conf: live.naver.conf } })),
+      () => undefined,
+    );
   }, []);
 
   return { ...s, sync, reload };
