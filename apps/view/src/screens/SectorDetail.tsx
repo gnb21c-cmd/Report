@@ -6,6 +6,9 @@
    ④ 시간대별 4주 같은 요일 추세 (선 · 시간마다 ▲ ▼)
    ⑤ 분석 (판단 · 달라진 이유 · 흐름 · 운영 관점 해석 · 다음 주 — packages/core/src/insight.ts)
    ⑥ 적게 팔린 상품 5개 (그날 · 이달) — 기타는 뺌 (자판기 · 네컷 · 주차 등 상품이 아님)
+   키즈입장만 (2026-12-10 사장님): 금액 옆 입장객 · 작년 같은 날(364일 전) 입장객 →
+     이달 키즈 입장료 누적 · 이달 입장객 누적(작년 같은 달과 한 그래프 — packages/core/src/kidsMonth.ts) →
+     ②③ 을 한 그래프로 합친 시간대별 입장(빨간 막대 마감일 · 파란 막대 지난 4주 같은 요일 평균) → 분석. ④ 4주 추세 선은 뺌
    베이커리만: 맨 위 총 생산 · 정가판매 · 할인판매 · 폐기 합계, 맨 아래 빵별 같은 표
      생산 = 그날 D 확정 수량(그날 생산 기록) · 판매 = 다음 날 아침 수집한 영수증 · 폐기 = 생산 − 정가 − 할인
    ============================================================ */
@@ -45,6 +48,11 @@ import {
   hitDay,
   weekday,
   type DayCompare,
+  kidsMonth,
+  weekdayLabel,
+  type KidsCumLine,
+  type KidsMonth,
+  type HourDay,
 } from "@report/core";
 import { useBakeryDoc, type BakeryDoc } from "../data/bakery";
 import { bakeryDay } from "../data/firebase";
@@ -75,19 +83,22 @@ function SalesDetail(props: { board: Board; box: BoxKey; weather: WeatherMap } &
   const pw = board.day(addWeek(date, -1));
   const today = useMemo(() => hourDay(board, date, box), [board, date, box]);
   const avg = useMemo(() => weeksAverage(board, date, box), [board, date, box]);
-  const trend = useMemo(() => weeksTrend(board, date, box), [board, date, box]);
+  // 4주 추세 선 — 키즈입장은 안 씀 (2026-12-10 사장님)
+  const trend = useMemo(() => (kids ? null : weeksTrend(board, date, box)), [board, kids, date, box]);
   const analysis = useMemo(() => sectorAnalysis(board, date, box, props.weather), [board, date, box, props.weather]);
   const yMax = Math.max(0, ...(today?.sales || []), ...avg.sales.map((v) => v || 0));
   const unit = kids ? "장" : "명";
   const bread = useBakeryDoc(board, box === "베이커리" ? date : "");
   // 마감 전 · 확정 전 숫자면 4주 추세 · 분석 글은 틀린 판단이 되므로 숨김
   const notClosed = !!useLive();
+  // 키즈입장: 입장객 · 이달 누적 (작년 같은 날 · 같은 달과 견줌)
+  const km = useMemo(() => (kids ? kidsMonth(board, date) : null), [kids, board, date]);
 
   return (
     <>
       <DetailHeader title={name} {...props} />
       <main className="content">
-        <HeroBox label={`${shortLabel(date)} ${name}`} value={won(m.box[box])} date={date} w={props.weather[date]}>
+        <HeroBox label={`${shortLabel(date)} ${name}`} value={won(m.box[box])} date={date} w={props.weather[date]} side={km ? <KidsPeople k={km} /> : undefined}>
           <Delta now={m.box[box]} before={pw.has.cafe + pw.has.kids ? pw.box[box] : null} label="지난주 같은 요일" money={false} />
           {m.total > 0 && <span className="note">총 매출의 {((m.box[box] / m.total) * 100).toFixed(1)}%</span>}
           {box === "키즈입장료" && <span className="note">{kidsFormula(m, date)}</span>}
@@ -95,6 +106,12 @@ function SalesDetail(props: { board: Board; box: BoxKey; weather: WeatherMap } &
 
         {box === "베이커리" && <BreadCount board={board} date={date} doc={bread} />}
 
+        {km && <KidsCumCard k={km} what="fee" notClosed={notClosed} />}
+        {km && <KidsCumCard k={km} what="people" notClosed={notClosed} />}
+        {kids && <KidsHourCard date={date} today={today} avg={avg} />}
+
+        {!kids && (
+        <>
         <ChartCard
           title="마감일 시간대별 매출"
           sub={kids ? "10시~22시 · 막대 위 숫자 = 그 시간 입장권 수(장) — 네이버 예약 시간 + 현장 결제" : "10시~22시 · 막대 위 숫자 = 그 시간 추정 인원(명) — 음료 잔 × 0.96"}
@@ -138,15 +155,17 @@ function SalesDetail(props: { board: Board; box: BoxKey; weather: WeatherMap } &
             <p className="empty">영수증별 엑셀이 쌓이면 나옵니다.</p>
           )}
         </ChartCard>
+        </>
+        )}
 
         {notClosed ? (
           <section className="card">
-            <h2>추세 · 분석</h2>
-            <p className="empty">마감 전(확정 전) 숫자라 4주 추세와 분석은 확정(다음 날 아침 10시) 뒤에 보입니다.</p>
+            <h2>{kids ? "분석" : "추세 · 분석"}</h2>
+            <p className="empty">{kids ? "마감 전(확정 전) 숫자라 분석은 확정(다음 날 아침 10시) 뒤에 보입니다." : "마감 전(확정 전) 숫자라 4주 추세와 분석은 확정(다음 날 아침 10시) 뒤에 보입니다."}</p>
           </section>
         ) : (
           <>
-            <TrendCard trend={trend} />
+            {trend && <TrendCard trend={trend} />}
 
             <section className="card">
               <h2>분석</h2>
@@ -170,6 +189,190 @@ function SalesDetail(props: { board: Board; box: BoxKey; weather: WeatherMap } &
         {box === "베이커리" && <BakeryList board={board} date={date} doc={bread} />}
       </main>
     </>
+  );
+}
+
+/** 키즈입장 금액 바로 옆 — 그날 입장객 · 작년 같은 날(364일 전 · 같은 요일) 입장객 (2026-12-10 사장님)
+    입장객 = 네이버 + 현장 + 이벤트 무료입장 (첫 화면 '총 이용자수'와 같은 수) */
+function KidsPeople({ k }: { k: KidsMonth }) {
+  const ly = k.day.ly;
+  return (
+    <span className="hero-side">
+      <span className="hero-side-label">입장객</span>
+      <span className="hero-side-value">{count(k.day.people, "명")}</span>
+      <span className="hero-side-ly">
+        작년 같은 날 {md(ly.date)}({weekdayLabel(ly.date)})
+      </span>
+      <span className="hero-side-ly">
+        {ly.people == null ? (
+          "자료 없음"
+        ) : (
+          <>
+            <b>{count(ly.people, "명")}</b> <Delta now={k.day.people} before={ly.people} label="" money={false} />
+          </>
+        )}
+      </span>
+    </span>
+  );
+}
+
+/** 이달 누적 — 올해 1일 ~ 마감일 · 작년 같은 달 1일 ~ 말일(달력 날짜)을 한 그래프에 (2026-12-10 사장님)
+    fee = 키즈 입장료 누적 · people = 입장객 누적 */
+function KidsCumCard({ k, what, notClosed }: { k: KidsMonth; what: "fee" | "people"; notClosed: boolean }) {
+  const l: KidsCumLine = k[what];
+  const money = what === "fee";
+  const fmt = money ? won : (v: number) => count(v, "명");
+  const mo = Number(k.month.slice(5, 7));
+  const d = Number(k.date.slice(8, 10));
+  const series: Line[] = [
+    { label: `작년 ${mo}월 (${k.lyMonth.slice(0, 4)})`, color: "var(--ly)", values: l.ly, weight: 2 },
+    { label: `올해 ${mo}월`, color: "var(--cur)", values: l.cur, weight: 3 },
+  ];
+  const nothing = l.cur.every((v) => v == null) && l.ly.every((v) => v == null);
+  const lyRange = `${k.lyMonth.slice(2, 4)}년 ${mo}/1 ~ ${md(k.lyTo)}`;
+  return (
+    <ChartCard
+      title={money ? "이달 키즈 입장료 누적" : "이달 입장객 누적"}
+      sub={`날마다 쌓은 ${money ? "입장료" : "입장객 (네이버 + 현장 + 이벤트)"} · 회색 = 작년 같은 달 전체 · 빨강 = 올해 마감일까지${notClosed ? " · 마감일은 마감 전 숫자" : ""}`}
+      legend={<Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />}
+      head={
+        <div className="cum-sum">
+          <span>
+            {mo}월 1일 ~ {d}일 <b>{fmt(l.sum)}</b>
+          </span>
+          <span>
+            작년 같은 기간 ({lyRange}) {l.lySum == null ? "자료가 모자라 견주지 않음" : <b>{fmt(l.lySum)}</b>}
+            {l.lySum != null && (
+              <>
+                {" "}
+                <Delta now={l.sum} before={l.lySum} label="" money={false} />
+              </>
+            )}
+          </span>
+          {l.lyFull != null && (
+            <span>
+              작년 {mo}월 전체 <b>{fmt(l.lyFull)}</b>
+              {l.lyFull > 0 ? ` · 올해 ${((l.sum / l.lyFull) * 100).toFixed(1)}% 채움` : ""}
+            </span>
+          )}
+        </div>
+      }
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th />
+              {series.map((s) => (
+                <th key={s.label} className="num">
+                  {s.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {k.days.map((x, i) => (
+              <tr key={x} className={i === d - 1 ? "sel" : ""}>
+                <td>{x}일</td>
+                {series.map((s) => (
+                  <td key={s.label} className="num">
+                    {s.values[i] == null ? "—" : fmt(s.values[i]!)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }
+    >
+      {nothing ? (
+        <p className="empty">이달 · 작년 같은 달 키즈 자료가 아직 없습니다.</p>
+      ) : (
+        <LineChart
+          xs={k.days.map(String)}
+          series={series}
+          xTick={(i) => (i === 0 || (i + 1) % 5 === 0 ? `${i + 1}일` : null)}
+          tipTitle={(i) => `${mo}월 ${i + 1}일까지 누적`}
+          fmt={fmt}
+          axisFmt={money ? wonShort : (v) => count(v)}
+          selected={d - 1}
+          label={money ? "이달 키즈 입장료 누적" : "이달 입장객 누적"}
+          height={220}
+        />
+      )}
+    </ChartCard>
+  );
+}
+
+/** 키즈 시간대별 입장 — 마감일(빨간 막대)과 지난 4주 같은 요일 평균(파란 막대)을 한 그래프에 (2026-12-10 사장님 — 두 그래프를 합침)
+    막대 = 그 시간 입장(명) — 네이버 예약 시간 + 현장 결제, 막대 위 숫자 = 마감일, 손을 대면 두 날의 입장 · 매출 */
+function KidsHourCard({ date, today, avg }: { date: string; today: HourDay | null; avg: ReturnType<typeof weeksAverage> }) {
+  const none = HOURS.map(() => null);
+  const nowLabel = `마감일 ${md(date)}`;
+  const avgLabel = "지난 4주 같은 요일 평균";
+  // 말풍선은 좁아서 짧은 이름 (범례 · 설명에는 '지난 4주 같은 요일 평균')
+  const series = [
+    { label: "4주 평균", color: "var(--hour-avg)", values: avg.dates.length ? avg.people : none },
+    { label: nowLabel, color: "var(--hour-now)", values: today ? today.people : none },
+  ];
+  const avgDays = avg.dates.length ? `${avg.dates.map(md).reverse().join(" · ")} 평균 (${avg.dates.length}일)` : "같은 요일 자료가 아직 없음";
+  return (
+    <ChartCard
+      title="시간대별 입장"
+      sub={`10시~22시 · 빨간 막대 = ${nowLabel} · 파란 막대 = ${avgLabel} (${avgDays}) · 막대 위 숫자 = 마감일 입장(명) — 네이버 예약 시간 + 현장 결제`}
+      legend={
+        <Legend
+          items={[
+            { label: avgLabel, color: "var(--hour-avg)", key: "rect" },
+            { label: nowLabel, color: "var(--hour-now)", key: "rect" },
+          ]}
+        />
+      }
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>시간</th>
+              <th className="num">마감일 입장</th>
+              <th className="num">마감일 매출</th>
+              <th className="num">4주 평균 입장</th>
+              <th className="num">4주 평균 매출</th>
+            </tr>
+          </thead>
+          <tbody>
+            {HOURS.map((h, i) => (
+              <tr key={h}>
+                <td>
+                  {h}시~{h + 1}시
+                </td>
+                <td className="num">{today ? count(today.people[i], "명") : "—"}</td>
+                <td className="num">{today ? won(today.sales[i]) : "—"}</td>
+                <td className="num">{avg.dates.length ? count(avg.people[i] || 0, "명") : "—"}</td>
+                <td className="num">{avg.dates.length ? won(avg.sales[i] || 0) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }
+    >
+      {today || avg.dates.length ? (
+        <BarChart
+          xs={xs}
+          series={series}
+          top={today ? today.people.map((p) => (p > 0 ? String(p) : null)) : undefined}
+          xTick={xTick}
+          tipTitle={tip}
+          fmt={(v) => count(v, "명")}
+          axisFmt={(v) => count(v)}
+          tipExtra={(i) => [
+            { label: "마감일 매출", value: today ? won(today.sales[i]) : "자료 없음" },
+            { label: "4주 평균 매출", value: avg.dates.length ? won(avg.sales[i] || 0) : "자료 없음" },
+          ]}
+          label="시간대별 입장 — 마감일 · 지난 4주 같은 요일 평균"
+        />
+      ) : (
+        <p className="empty">이날은 시간대 자료가 없습니다 (영수증별 엑셀로 올린 날만 나옵니다).</p>
+      )}
+    </ChartCard>
   );
 }
 

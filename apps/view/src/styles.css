@@ -36,6 +36,9 @@
   --trend-1: #d96894;
   --cur: #d63a3a;
   --ly: #b4b3ab;
+  /* 키즈 시간대별 입장: 마감일 빨강 · 지난 4주 평균 파랑 (2026-12-10 사장님) */
+  --hour-now: #d63a3a;
+  --hour-avg: #8db8ee;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -72,6 +75,8 @@
     --trend-1: #c9638d;
     --cur: #ef6b6b;
     --ly: #6b6a65;
+    --hour-now: #ef6b6b;
+    --hour-avg: #3f6fa8;
   }
 }
 :root[data-theme="dark"] {
@@ -108,6 +113,8 @@
   --trend-1: #c9638d;
   --cur: #ef6b6b;
   --ly: #6b6a65;
+  --hour-now: #ef6b6b;
+  --hour-avg: #3f6fa8;
 }
 
 * {
@@ -431,6 +438,76 @@ button.stat {
 }
 .hero-box .delta {
   display: block;
+}
+/* 금액 바로 옆 칸 (키즈입장: 입장객 · 작년 같은 날 — 2026-12-10 사장님)
+   [금액 | 옆 칸 | 날씨] / [비교 · 설명 (두 칸 폭) | 날씨], 폰: [금액 | 날씨] / [옆 칸 | 날씨] / [비교 · 설명 전체 폭] */
+.hero-box.has-side {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "label label label" "value side wx" "main main wx";
+  gap: 6px 18px;
+}
+.hero-box.has-side > .hero-value {
+  grid-area: value;
+}
+.hero-box.has-side > .hero-side {
+  grid-area: side;
+  align-self: center;
+}
+@media (max-width: 520px) {
+  .hero-box.has-side {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "label label" "value wx" "side wx" "main main";
+    gap: 6px 8px;
+  }
+  .hero-box.has-side > .hero-side {
+    justify-self: start;
+  }
+}
+.hero-side {
+  display: grid;
+  gap: 1px;
+  word-break: keep-all;
+  padding-left: 14px;
+  border-left: 2px solid var(--grid);
+  min-width: 0;
+}
+.hero-side-label {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.hero-side-value {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+.hero-side-ly {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.hero-side-ly b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.hero-box .hero-side .delta {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+/* 누적 그래프 위 한 줄 요약 (이달 · 작년 같은 기간 · 작년 그달 전체) */
+.cum-sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.cum-sum b {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.cum-sum .delta {
+  font-size: 14px;
 }
 .hero-box .wx {
   grid-area: wx;
