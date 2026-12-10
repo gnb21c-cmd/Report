@@ -41,8 +41,19 @@ export function WeatherPanel({ date, w, compact = false, innerRef }: { date: str
 }
 
 /** 금액 상자 + 날씨 — 위: 날짜 줄(한 줄 전체) / 아래 왼쪽: 금액·비교, 오른쪽: 날씨 2 × 2 (폰에서도 옆에) */
-export function HeroBox(props: { label: React.ReactNode; value: string; children?: React.ReactNode; date: string; w?: DayWeather; onClick?: () => void }) {
+export function HeroBox(props: { label: React.ReactNode; value: string; children?: React.ReactNode; date: string; w?: DayWeather; onClick?: () => void; side?: React.ReactNode }) {
   const Tag = props.onClick ? "button" : "div";
+  // side = 금액 바로 옆 칸 (키즈입장: 입장객 · 작년 같은 날 — 2026-12-10 사장님) — [금액 | 옆 칸 | 날씨] / 그 아래 비교 · 설명
+  if (props.side)
+    return (
+      <Tag className={`card hero hero-box has-side${props.onClick ? " tap" : ""}`} onClick={props.onClick}>
+        <span className="stat-label hero-label">{props.label}</span>
+        <span className="hero-value">{props.value}</span>
+        {props.side}
+        <span className="hero-main">{props.children}</span>
+        <WeatherPanel date={props.date} w={props.w} />
+      </Tag>
+    );
   return (
     <Tag className={`card hero hero-box${props.onClick ? " tap" : ""}`} onClick={props.onClick}>
       <span className="stat-label hero-label">{props.label}</span>

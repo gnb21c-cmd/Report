@@ -1,4 +1,4 @@
-/* 막대 그래프 — 한 묶음(핑크 막대 + 막대 위 숫자) 또는 겹친 비교(뒤 회색 = 작년 · 앞 빨강 = 올해)
+/* 막대 그래프 — 한 묶음(핑크 막대 + 막대 위 숫자) 또는 겹친 비교(뒤 = 작년 · 4주 평균, 앞 = 올해 · 마감일 — 막대 위 숫자도 둘 수 있음)
    손가락을 대면 그 칸의 값 */
 import { useState } from "react";
 import { niceTicks, Tooltip, useWidth, type TipRow } from "./common";
@@ -13,7 +13,7 @@ export function BarChart(props: {
   xs: string[];
   /** single: 첫 묶음만 · overlay: [뒤(작년), 앞(올해)] */
   series: Bars[];
-  /** 막대 위에 적을 글자 (single 일 때) */
+  /** 막대 위에 적을 글자 (그 칸에서 가장 높은 막대 위) */
   top?: (string | null)[];
   xTick: (i: number) => string | null;
   tipTitle: (i: number) => string;
@@ -25,6 +25,8 @@ export function BarChart(props: {
   label: string;
   /** 칸 아래 한 줄 (예: ▲ ▼) */
   below?: { text: string; color: string }[];
+  /** 말풍선에 더 적을 줄 (예: 그 시간 매출) */
+  tipExtra?: (i: number) => TipRow[];
 }) {
   const { xs, series } = props;
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -70,7 +72,8 @@ export function BarChart(props: {
         })}
         {props.top &&
           props.top.map((t, i) => {
-            const v = series[0].values[i];
+            // 숫자는 그 칸에서 가장 높은 막대 위 (겹친 비교에서도 막대에 가리지 않게)
+            const v = Math.max(0, ...series.map((s) => s.values[i] ?? 0));
             return t && v != null && v > 0 ? (
               <text key={i} x={pad.l + i * slot + slot / 2} y={y(v) - 5} className="bar-top" textAnchor="middle" style={{ fontSize: topSize }}>
                 {t}
@@ -113,7 +116,8 @@ export function BarChart(props: {
           rows={[...series]
             .reverse()
             .map((s): TipRow => ({ color: s.color, key: "rect", label: s.label, value: s.values[hover] == null ? "자료 없음" : props.fmt(s.values[hover]!) }))
-            .concat(props.top && props.top[hover] ? [{ label: "", value: props.top[hover]! }] : [])}
+            .concat(props.top && props.top[hover] && !props.tipExtra ? [{ label: "", value: props.top[hover]! }] : [])
+            .concat(props.tipExtra ? props.tipExtra(hover) : [])}
         />
       )}
     </div>
