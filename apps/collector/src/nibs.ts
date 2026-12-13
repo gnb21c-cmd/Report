@@ -48,6 +48,75 @@ const hide = (t: string, id: string) =>
     .trim()
     .slice(0, 240);
 const byName = (f: Frame, t: string) => f.getByText(loose(t)).or(f.getByRole("button", { name: loose(t) })).or(f.locator(`input[type=button][value="${t}"], input[type=submit][value="${t}"]`));
+/** 누르기가 왜 안 됐는지 — Playwright 오류의 진행 기록에서 막은 것 한 줄 (덮은 요소 · 안 보임 · 움직임 …, 숫자 가림) */
+export function blockedWhy(e: unknown): string {
+  const lines = String((e as Error)?.message || e).split("\n");
+  const hit = [...lines].reverse().find((l) => /intercepts pointer events|not visible|not stable|not enabled|outside of the viewport|detached|did not match/.test(l));
+  return hit ? mask(hit.replace(/^\s*-\s*/, "").replace(/\s+/g, " ").trim()).slice(0, 160) : "";
+}
+/** 화면을 덮은 것을 알아본 결과 (uncover) */
+type CoverSeen =
+  | { state: "clear" }
+  | { state: "close"; cover: string; win: string; ctl: string; text: string }
+  | { state: "list"; cover: string }
+  | { state: "wait"; cover: string; busy: boolean }
+  | { state: "stuck"; cover: string; win?: string; text?: string };
+
+/** 누를 칸 한가운데를 덮은 것 — 공지 · 안내 창이면 닫기 단추를 눌러 닫고, 처리 중 표시 · 바탕 덮개면 기다림, 목록 창이면 Esc
+    (2026-12-13 — 나이스 점검 뒤 단말기 칸 누르기가 3번 다 5초를 넘김. 무엇이 덮었는지 화면을 못 봐서 흔한 모양을 모두 다룸)
+    비밀번호 칸이 든 창(로그인 · 2차 인증 · 엑셀 비밀번호)은 닫지 않음. 칸이 든 창도 닫지 않음 */
+const COVER_JS = `(target) => {
+  const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity || 1) > 0; };
+  const cls = (e) => (typeof e.className === "string" ? e.className : (e.className && e.className.baseVal) || "");
+  const desc = (e) => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (cls(e).trim() ? "." + cls(e).trim().split(/\\s+/).slice(0, 3).join(".") : "");
+  const key = (e) => (e.id || "") + " " + cls(e);
+  const WIN = /w2window|w2popup|popup|modal|layer|dialog|notice|alert/i;
+  const LIST = /selectbox|autocomplete|combo|listbox|dropdown|calendar|datepicker/i;
+  const BUSY = /process|loading|progress|spinner|wait/i;
+  const BACK = /modal|dim|cover|mask|overlay|backdrop|block|shade/i;
+  const r = target.getBoundingClientRect();
+  if (!r.width || !r.height) return { state: "clear" };
+  const x = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 2), y = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 2);
+  const top = document.elementFromPoint(x, y);
+  if (!top || top === target || target.contains(top) || top.contains(target)) return { state: "clear" };
+  const cover = desc(top);
+  const chain = [];
+  for (let e = top; e && e !== document.body && e !== document.documentElement; e = e.parentElement) chain.push(e);
+  if (chain.some((e) => LIST.test(key(e)) && !e.contains(target))) return { state: "list", cover };
+  const busy = chain.some((e) => BUSY.test(key(e)));
+  const isWin = (e) => (WIN.test(key(e)) || /dialog/.test(e.getAttribute("role") || "")) && !e.contains(target) && !LIST.test(key(e));
+  // 닫을 창 후보 = 덮은 것을 품은 창(바깥 창부터) + 덮은 것이 바탕 덮개면 화면에 떠 있는 창(위에 있는 것부터, 6개까지)
+  const cands = chain.filter(isWin).reverse();
+  const zOf = (e) => { let z = 0; for (let p = e; p && p !== document.body; p = p.parentElement) { const v = parseInt(getComputedStyle(p).zIndex, 10); if (!isNaN(v)) z = Math.max(z, v); } return z; };
+  if (!busy && chain.some((e) => BACK.test(key(e)))) {
+    const floats = [...document.querySelectorAll("[class*=w2window],[class*=w2popup],[class*=popup i],[class*=layer i],[class*=modal i],[class*=dialog i],[class*=notice i],[role=dialog],[role=alertdialog]")]
+      .filter((e) => vis(e) && isWin(e) && !cands.includes(e) && !chain.includes(e))
+      .sort((a, b) => zOf(b) - zOf(a));
+    cands.push(...floats.slice(0, 6));
+  }
+  const label = (e) => ((e.innerText || e.value || e.getAttribute("title") || e.getAttribute("alt") || "") + "").replace(/\\s+/g, "");
+  let stuck = null;
+  for (const w of cands) {
+    const text = (w.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 120);
+    // 칸이 든 창(로그인 · 2차 인증 · 엑셀 비밀번호 · 입력 창)은 닫지 않음
+    if (w.querySelector("input[type=password], input[type=text]:not([readonly]), textarea")) { stuck = stuck || { state: "stuck", cover, win: desc(w), text }; continue; }
+    const ctls = [...w.querySelectorAll("button,a,input[type=button],input[type=submit],input[type=image],img,span,div,[role=button]")].filter((e) => vis(e) && e.querySelectorAll("*").length < 4);
+    const pick =
+      ctls.find((e) => /close|btn_?cls|btnx|btn_x\\b/i.test(key(e)) && !/disclose|enclose/i.test(key(e))) ||
+      ctls.find((e) => /^(닫기|창닫기|close)$/i.test(label(e))) ||
+      ctls.find((e) => /^(x|×|✕|✖)$/i.test(label(e))) ||
+      ctls.find((e) => /^확인$/.test(label(e))) ||
+      ctls.find((e) => /^(오늘|하루|다시).*(보지|열지|그만)/.test(label(e)));
+    if (!pick) { stuck = stuck || { state: "stuck", cover, win: desc(w), text }; continue; }
+    const ctl = desc(pick) + (label(pick) ? " '" + label(pick).slice(0, 12) + "'" : "");
+    for (const type of ["mousedown", "mouseup", "click"]) pick.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    return { state: "close", cover, win: desc(w), ctl, text };
+  }
+  if (busy || !stuck) return { state: "wait", cover, busy };
+  return stuck;
+}`;
+/** 요소를 받아 COVER_JS 를 부르는 함수 — 글로 만든 함수라 화면 안에서 그대로 돎 (Playwright 는 글로 준 식은 부르지 않음) */
+const seeCover = new Function("target", `return (${COVER_JS})(target);`) as (target: unknown) => CoverSeen;
 
 /** 사람처럼 단계 사이에 쉼 (1.5 ~ 3초) */
 const pause = (min = 1500, max = 3000) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
@@ -150,8 +219,66 @@ export class Nibs {
   private async clickText(text: string, ms = 10000): Promise<boolean> {
     const el = await this.visible((f) => byName(f, text), ms);
     if (!el) return false;
-    await el.click({ timeout: 5000 });
+    await this.press(el, `'${text}'`);
     return true;
+  }
+
+  /** 누를 칸 위를 덮은 것 걷기 (COVER_JS) — 닫을 창은 닫고(4번까지), 처리 중 표시는 ms 까지 기다림, 목록 창은 Esc.
+      걷혔으면 null, 그대로면 덮은 것 이름 (오류 글에 씀) */
+  private async uncover(el: Locator, what: string, ms = 8000): Promise<string | null> {
+    await el.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+    let closes = 0;
+    let waited = "";
+    for (let t = 0; ; t += 500) {
+      const s = (await el.evaluate(seeCover).catch(() => ({ state: "clear" }))) as CoverSeen;
+      if (s.state === "clear") {
+        if (waited) say(`[덮개 사라짐] ${what} — ${Math.round(t / 100) / 10}초 기다림`);
+        return null;
+      }
+      if (s.state === "close") {
+        say(`[덮개 닫음] ${what} — 창 ${mask(s.win)} · 단추 ${mask(s.ctl)}${s.text ? ` · 글 ${hide(s.text, "").slice(0, 80)}` : ""}`);
+        if (++closes > 4) return `창 ${mask(s.win)} (닫아도 다시 뜸)`;
+        await this.page.waitForTimeout(800);
+        continue;
+      }
+      if (s.state === "list") {
+        say(`[목록 창 닫음] ${what} — ${mask(s.cover)}`);
+        await el.page().keyboard.press("Escape").catch(() => {});
+        if (++closes > 4) return `목록 창 ${mask(s.cover)}`;
+        await this.page.waitForTimeout(500);
+        continue;
+      }
+      const name = s.state === "stuck" ? `창 ${mask(s.win || s.cover)}${s.text ? ` '${hide(s.text, "").slice(0, 60)}'` : ""}` : `${s.busy ? "처리 중 표시" : "덮개"} ${mask(s.cover)}`;
+      if (!waited) {
+        waited = name;
+        say(`[덮개 기다림] ${what} — ${name}`);
+      }
+      if (t >= ms) {
+        say(`[덮개 그대로] ${what} — ${name} (${Math.round(ms / 1000)}초)`);
+        return name;
+      }
+      await this.page.waitForTimeout(500);
+    }
+  }
+
+  /** 누르기 — 덮은 것을 먼저 걷고 누름, 그래도 막히면 무엇이 막는지 남기고 한 번 더 걷고 누름 (2026-12-13)
+      그래도 안 되면 무엇이 막았는지 한 줄로 오류 (예전엔 'locator.click: Timeout 5000ms exceeded.' 만 남아 까닭을 몰랐음) */
+  private async press(el: Locator, what: string) {
+    await this.uncover(el, what);
+    const first = await el.click({ timeout: 5000 }).then(
+      () => null,
+      (e) => e as Error,
+    );
+    if (!first) return;
+    const why1 = blockedWhy(first);
+    say(`[누르기 막힘] ${what} — ${why1 || mask(String(first.message).split("\n")[0])}`);
+    const left = await this.uncover(el, what, 20000);
+    const second = await el.click({ timeout: 5000 }).then(
+      () => null,
+      (e) => e as Error,
+    );
+    if (!second) return;
+    throw new Error(`${what} 누르기가 막힘 — ${left || blockedWhy(second) || why1 || mask(String(second.message).split("\n")[0])}`);
   }
 
   /** 화면 구조 기록 — 아이디 · 종류 · 정해 둔 낱말만 (숫자 가림) */
@@ -209,15 +336,19 @@ export class Nibs {
   async login(id: string, pw: string, otp?: NiceOtp) {
     const p = this.page;
     let res: Awaited<ReturnType<Page["goto"]>> = null;
+    let why = "";
     for (let i = 0; i < 3; i++) {
       res = await p.goto(NIBS_LOGIN, { waitUntil: "domcontentloaded", timeout: 40000 }).catch((e) => {
-        say(`로그인 화면 열기 실패 (${i + 1}번째): ${mask(String(e.message).split("\n")[0])}`);
+        why = mask(String(e.message).split("\n")[0]).replace(/^page\.goto:\s*/, "").replace(/\s+at\s+https?:\S+$/, "").slice(0, 120);
+        say(`로그인 화면 열기 실패 (${i + 1}번째): ${why}`);
         return null;
       });
       if (res && res.status() < 400) break;
+      if (res) why = `응답 ${res.status()}`;
       await p.waitForTimeout(5000 * (i + 1));
     }
-    if (!res || res.status() >= 400) throw new Error(`로그인 화면을 못 엶 (${res?.status()})`);
+    // 3번 다 못 열면 까닭 (2026-12-13 — 예전엔 '(undefined)' 로만 남아 나이스가 멈췄는지 · 막혔는지 몰랐음)
+    if (!res || res.status() >= 400) throw new Error(`로그인 화면을 못 엶 — 3번 다 (${res ? `응답 ${res.status()}` : why || "응답 없음"}) · 나이스 서버 점검이나 접속 장애일 수 있음`);
     let pwBox = await this.visible((f) => f.locator("input[type=password]"), 20000);
     if (!pwBox) {
       say("로그인 화면이 덜 열려 새로고침");
@@ -437,7 +568,10 @@ export class Nibs {
         () => true,
         () => false,
       );
-      if (!clicked) await this.closeAlerts(1000);
+      if (!clicked) {
+        await this.closeAlerts(1000);
+        await this.uncover(menu, "메뉴 '거래조회'", 3000);
+      }
     }
     if (!clicked) throw new Error("메뉴 '거래조회' 가 눌리지 않음 (알림창에 가림)");
     say("거래조회 누름");
@@ -468,11 +602,11 @@ export class Nibs {
     // 평소엔 글자('선택')만 보이고, 누르면 입력칸이 나옴
     let box = await this.visible((f) => f.locator('[id$="_body_sbx_CatIdS_input"]'), 500);
     if (!box) {
-      await (await this.el("sbx_CatIdS")).click({ timeout: 5000 });
+      await this.press(await this.el("sbx_CatIdS"), "가맹점 칸");
       await this.page.waitForTimeout(700);
       box = await this.el("sbx_CatIdS_input");
     }
-    await box.click({ timeout: 5000 });
+    await this.press(box, "가맹점 입력칸");
     await box.press("Control+A");
     await box.pressSequentially(cat, { delay: 60 });
     await this.page.waitForTimeout(1200);
@@ -488,7 +622,7 @@ export class Nibs {
       }
       if (item) break;
     }
-    if (item) await item.click({ timeout: 5000 });
+    if (item) await this.press(item, "가맹점 목록 줄");
     else {
       await box.press("ArrowDown");
       await box.press("Enter");
@@ -504,7 +638,7 @@ export class Nibs {
     await pause();
     const boxes = [await this.el("wfm_day_ibx_frDay"), await this.el("wfm_day_ibx_toDay")];
     const put = async (el: Locator, d: string) => {
-      await el.click({ timeout: 5000 });
+      await this.press(el, "조회기간 칸");
       await el.press("Control+A");
       await el.pressSequentially(d.replace(/-/g, ""), { delay: 40 });
       await el.press("Tab");
@@ -524,7 +658,7 @@ export class Nibs {
       칸 순서: 총건수 · 매출건수 · 매출금액 · 부가세 · 봉사료 · 면세금액 · 승인건수 · 승인금액 · 취소건수 · 취소금액 */
   async search(): Promise<NiceSummary | null> {
     await pause();
-    await (await this.el("btn_Search")).click({ timeout: 5000 });
+    await this.press(await this.el("btn_Search"), "조회(돋보기)");
     await this.page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
     await this.page.waitForTimeout(2500);
     await this.closeAlerts(1000);
@@ -551,7 +685,7 @@ export class Nibs {
       }
       if (attempt === 0) {
         await pause();
-        await (await this.el("btnPexl2")).click({ timeout: 5000 });
+        await this.press(await this.el("btnPexl2"), "전체 엑셀");
       }
     }
     return null;
@@ -563,7 +697,7 @@ export class Nibs {
     const before = this.downloads.length;
     for (const p of this.ctx.pages()) if (p !== this.page && !p.isClosed()) await p.close().catch(() => {});
     await pause();
-    await (await this.el("btnPexl2")).click({ timeout: 5000 });
+    await this.press(await this.el("btnPexl2"), "전체 엑셀");
     // 전체 엑셀 다운로드 창 = 따로 뜨는 창 popup.html (#mf_ibx_password · #mf_sbx_reasonS · #mf_btn_selectData)
     const win = await this.popupWindow();
     if (!win) throw new Error("엑셀 다운로드 창이 안 뜸");
