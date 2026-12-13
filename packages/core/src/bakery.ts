@@ -203,7 +203,17 @@ export interface OrderDoc {
   /** 생산 실패 — 생산 중 상품성이 떨어지게 구워져 판매 전에 버린 수량 (생산한 날 매니저가 적음, 2026-11-04 사장님)
       판매를 시작한 수량 = 생산(최종) − 실패 · 보고 앱 '생산실패' · 현장 명령서 '생산실패' */
   fail?: Record<string, OrderLine>;
+  /** 추가 생산 — 작업지시보다 더 구운 수량 (생산한 날 매니저가 적음, 2026-12-13 사장님)
+      그날 최종 생산 = 작업지시(확정 · 자동) + 추가 → 마감 자료(판매)와 견줌 (남음 · 폐기 = 최종 생산 − 생산실패 − 판매) */
+  extra?: Record<string, OrderLine>;
 }
+
+/* ---------- 생산한 날 기입 — 폐기(생산실패) · 추가 (2026-12-13 사장님) ----------
+   칸 하나에 [− 폐기 / + 추가]를 골라 수량을 적음 — 저장은 따로(fail · extra), 한 빵에 둘 다 있어도 섞이지 않음
+   제빵 매니저가 그날 15 ~ 17시에 적은 수량이 그날 최종 생산 → 마감 자료(판매)와 견줌 (기입은 예전처럼 그날 아침 6시 뒤 ~ 다음 날) */
+export const DAY_FINAL_TIME: readonly [string, string] = ["15:00", "17:00"];
+/** 추가 생산 기입을 시작한 날 — 이날부터 '기입한 최종 생산보다 더 팔림'을 보여 줌 (그 전 날은 추가 생산을 적는 곳이 없었음) */
+export const EXTRA_FROM = "2026-12-14";
 
 /** 베이커리 생산품이 아닌 상품(NOT_BREAD — 딸기잼 · 블루베리잼)과 그날 단종된 빵(isDiscontinued)을 뺀 계획 단계 (합계도 다시) — 이미 만든 계획을 읽을 때 */
 function breadOnly(st: PlanStep | undefined, date: string): PlanStep | undefined {
@@ -233,7 +243,7 @@ export function asPlan(x: unknown): PlanDoc | null {
 }
 export function asOrder(x: unknown): OrderDoc | null {
   const o = x as OrderDoc | null;
-  return o && o.v === 2 && typeof o.date === "string" ? { ...o, provisional: breadLines(o.provisional, o.date), final: breadLines(o.final, o.date), ...(o.fail ? { fail: breadLines(o.fail, o.date) } : {}) } : null;
+  return o && o.v === 2 && typeof o.date === "string" ? { ...o, provisional: breadLines(o.provisional, o.date), final: breadLines(o.final, o.date), ...(o.fail ? { fail: breadLines(o.fail, o.date) } : {}), ...(o.extra ? { extra: breadLines(o.extra, o.date) } : {}) } : null;
 }
 export const emptyOrder = (date: string): OrderDoc => ({ v: 2, date, provisional: {}, final: {} });
 
@@ -822,14 +832,21 @@ export function floorCopy(plan: PlanDoc | null | undefined, order: OrderDoc | nu
   const lines = (m: Record<string, OrderLine>) => Object.fromEntries(Object.entries(m).map(([k, l]) => [k, { qty: l.qty, by: "", at: l.at || "" }]));
   return {
     plan: plan ? { v: 2, date: plan.date, ...(plan.week ? { week: lite(plan.week) } : {}), ...(plan.final ? { final: lite(plan.final) } : {}) } : null,
-    order: order ? { v: 2, date: order.date, provisional: lines(order.provisional), final: lines(order.final), ...(order.fail ? { fail: lines(order.fail) } : {}) } : null,
+    order: order ? { v: 2, date: order.date, provisional: lines(order.provisional), final: lines(order.final), ...(order.fail ? { fail: lines(order.fail) } : {}), ...(order.extra ? { extra: lines(order.extra) } : {}) } : null,
   };
 }
 
 /** 그날 빵마다 생산 실패 수량 (0 은 뺌) — 이름이 바뀐 빵은 새 이름으로도 찾게 newName 을 주면 그 이름으로 묶음 */
 export function failQty(order: OrderDoc | null | undefined, newName = false): Map<string, number> {
+  return lineQty(order?.fail, newName);
+}
+/** 그날 빵마다 추가 생산 수량 (0 은 뺌, failQty 와 같은 모양) */
+export function extraQty(order: OrderDoc | null | undefined, newName = false): Map<string, number> {
+  return lineQty(order?.extra, newName);
+}
+function lineQty(m: Record<string, OrderLine> | undefined, newName: boolean): Map<string, number> {
   const out = new Map<string, number>();
-  for (const [n, l] of Object.entries(order?.fail || {})) {
+  for (const [n, l] of Object.entries(m || {})) {
     const q = Math.max(0, Math.round(Number(l?.qty) || 0));
     if (!q) continue;
     const k = newName ? breadNewName(n) : n;
@@ -939,12 +956,19 @@ export interface BreadResult {
   platter?: number;
   /** 생산실패 — 생산 중 실패해 판매 전에 버린 수량 (매니저가 적은 날만, 생산보다 많을 수 없음) */
   fail?: number;
+  /** 추가 생산 — 작업지시보다 더 구운 수량 (매니저가 적은 날만, made 에 들어 있음 — 2026-12-13) */
+  extra?: number;
+  /** 기입한 최종 생산(작업지시 + 추가 − 생산실패)보다 더 팔린 개수 — 추가 생산 기입이 빠졌거나 POS 이름이 다름 (0 이면 없음) */
+  over?: number;
 }
 
 export function dayResult(board: Board, date: string, plan: PlanDoc | null | undefined, order: OrderDoc | null | undefined): BreadResult[] {
   // 지난 날이라 최종 확정 안 한 빵은 모두 '자동'
   const rows = orderRows(plan, order, { date: "9999-12-31", time: "00:00" });
-  const made = new Map(rows.map((r) => [r.name, r.qty]));
+  // 그날 최종 생산 = 작업지시 + 추가 생산 (2026-12-13 사장님 — 작업지시에 없던 빵을 더 구웠으면 추가 수량만)
+  const extra = extraQty(order);
+  const made = new Map<string, number | null>(rows.map((r) => [r.name, r.qty == null ? (extra.get(r.name) ?? null) : r.qty + (extra.get(r.name) || 0)]));
+  for (const [n, q] of extra) if (!made.has(n)) made.set(n, q);
   // 생산 실패 — 판매를 시작한 수량 = 생산 − 실패 (2026-11-04 사장님)
   const failed = failQty(order);
   const failOf = (name: string) => Math.min(failed.get(name) || 0, made.get(name) ?? 0);
@@ -972,7 +996,8 @@ export function dayResult(board: Board, date: string, plan: PlanDoc | null | und
       const left = m == null ? null : Math.max(0, m - f - s);
       // 우유모닝빵 — 남은 것 중 플래터에 쓴 것은 폐기가 아님 (남은 것보다 많이는 못 씀)
       const pl = kitchen != null && left != null && breadNewName(name) === PLATTER_BREAD ? Math.min(left, need) : 0;
-      return { name, made: m, base: baseOf.get(name) ?? null, sold: s, half: h, full: s - h, waste: left == null ? null : left - pl, soldOut: m != null && m - f > 0 && s >= m - f && h === 0, last: lastBy[name] ? lastBy[name].slice(0, 5) : null, ...(kitchen != null && breadNewName(name) === PLATTER_BREAD ? { platter: pl } : {}), ...(m != null && order?.fail ? { fail: f } : {}) };
+      const over = m == null ? 0 : Math.max(0, s - (m - f));
+      return { name, made: m, base: baseOf.get(name) ?? null, sold: s, half: h, full: s - h, waste: left == null ? null : left - pl, soldOut: m != null && m - f > 0 && s >= m - f && h === 0, last: lastBy[name] ? lastBy[name].slice(0, 5) : null, ...(kitchen != null && breadNewName(name) === PLATTER_BREAD ? { platter: pl } : {}), ...(m != null && order?.fail ? { fail: f } : {}), ...(m != null && order?.extra ? { extra: extra.get(name) || 0 } : {}), ...(over ? { over } : {}) };
     })
     .sort((a, b) => (b.made ?? b.sold) - (a.made ?? a.sold) || a.name.localeCompare(b.name, "ko"));
 }
@@ -991,15 +1016,18 @@ export function producedOf(r: BreadResult): number {
   return r.sold + (r.waste ?? 0) + (r.platter ?? 0) + (r.fail ?? 0);
 }
 
-/** 그날 합계 (B 베이커리 상세 맨 위) — 총 생산 = 정가판매 + 할인판매 + 폐기 + 플래터용(우유모닝빵, 11-05 부터) + 생산실패. 작업지시가 없는 빵뿐이면 생산 · 폐기는 null */
-export function breadTotals(rows: BreadResult[]): { made: number | null; full: number; half: number; waste: number | null; platter: number; fail: number } {
+/** 그날 합계 (B 베이커리 상세 맨 위) — 총 생산 = 정가판매 + 할인판매 + 폐기 + 플래터용(우유모닝빵, 11-05 부터) + 생산실패. 작업지시가 없는 빵뿐이면 생산 · 폐기는 null
+    추가 생산(extra)은 총 생산에 이미 들어 있음 · over = 기입한 최종 생산보다 더 팔린 개수 합 */
+export function breadTotals(rows: BreadResult[]): { made: number | null; full: number; half: number; waste: number | null; platter: number; fail: number; extra: number; over: number } {
   const planned = rows.filter((r) => r.made != null);
   const full = rows.reduce((a, r) => a + r.full, 0);
   const half = rows.reduce((a, r) => a + r.half, 0);
   const platter = rows.reduce((a, r) => a + (r.platter || 0), 0);
   const fail = rows.reduce((a, r) => a + (r.fail || 0), 0);
+  const extra = rows.reduce((a, r) => a + (r.extra || 0), 0);
+  const over = rows.reduce((a, r) => a + (r.over || 0), 0);
   const waste = planned.length ? planned.reduce((a, r) => a + (r.waste || 0), 0) : null;
-  return { made: waste == null ? null : full + half + waste + platter + fail, full, half, waste, platter, fail };
+  return { made: waste == null ? null : full + half + waste + platter + fail, full, half, waste, platter, fail, extra, over };
 }
 
 /** 베이커리로 셈해진 상품 하나 (B 베이커리 상세 맨 아래 목록) */

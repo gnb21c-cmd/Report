@@ -917,6 +917,14 @@ button.stat {
   color: var(--text-primary);
   font-weight: 600;
 }
+/* 마감 자료와 견줌 — 기입한 최종 생산보다 더 팔린 빵 (2026-12-13) */
+.note.warn {
+  color: var(--warn-ink);
+  background: var(--warn-bg);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-weight: 600;
+}
 .muted {
   color: var(--muted);
 }

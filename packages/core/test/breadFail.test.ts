@@ -84,7 +84,8 @@ describe("생산 실패 — 판매를 시작한 수량 = 생산 − 실패", () 
     // 몽블랑 생산 10 을 모두 실패로 적었는데 4개가 팔림 → 남음 0, 생산 = 판매 4 + 실패 10 = 14 (판매가 더 있으면 현장에서 더 만든 것 — 2026-10-13 원칙 그대로)
     expect([m.fail, m.waste, producedOf(m)]).toEqual([10, 0, 14]);
     // 소금빵 20 − 실패 2 − 판매 5 = 남음 13
-    expect(breadTotals(r)).toEqual({ made: 34, full: 9, half: 0, waste: 13, platter: 0, fail: 12 });
+    // 몽블랑은 판매 시작 0 개인데 4개 팔림 → 기입한 최종 생산보다 더 팔림 4 (2026-12-13)
+    expect(breadTotals(r)).toEqual({ made: 34, full: 9, half: 0, waste: 13, platter: 0, fail: 12, extra: 0, over: 4 });
   });
   it("키친용 모닝빵이 실패하면 플래터에 쓸 우유모닝빵이 그만큼 늘어남 (휴일 키친용 5 − 실패 1 = 플래터 12개분)", () => {
     const p = planOf("2026-11-07", [["우유모닝빵", 24]]);

@@ -14,16 +14,17 @@ export type BakeryDoc = { plan: PlanDoc | null; order: OrderDoc | null };
 function demoDoc(board: Board, date: string): BakeryDoc | null {
   const from = board.report(date)?.cafe ? date : board.latest();
   if (!from) return null;
-  // 체험판에서도 보이게: 두 번째 빵은 지시보다 더 팔림 · 마지막 상품은 작업지시에 없음 · 첫 빵은 생산 실패 1개(생산실패)
+  // 체험판에서도 보이게: 두 번째 빵은 지시보다 더 팔림(추가 기입 없음 → 더 팔림) · 마지막 상품은 작업지시에 없음 · 첫 빵은 생산 실패 1개(생산실패) · 세 번째 빵은 추가 생산 2개
   const sold = board.products(from, from, "베이커리").filter((p) => !NOT_BREAD.has(p.name) && p.qty > 0);
   const items = sold.slice(0, -1).map((p, i) => ({ name: p.name, qty: i === 1 ? Math.max(1, p.qty - 2) : p.qty + (i % 3) + 1 }));
   if (!items.length) return null;
   const total = items.reduce((a, i) => a + i.qty, 0);
   const fail = { [items[0].name]: { qty: 1, by: "체험", at: `${date}T03:00:00Z` } };
+  const extra = items[2] ? { [items[2].name]: { qty: 2, by: "체험", at: `${date}T07:00:00Z` } } : undefined;
   // 체험판 두 계획 견주기 — 가 추세는 빵마다 조금 적게(판매 − 1 ~ + 1), 나 조정 = 지시 수량
   const weekItems = items.map((it, i) => ({ ...it, tuned: it.qty, trend: Math.max(1, it.qty - 1 - (i % 3)) }));
   const week = { madeOn: date, asOf: date, kind: "평일", visitors: 0, weather: "", total, items: weekItems, target: total, trendTotal: weekItems.reduce((a, i) => a + i.trend, 0) };
-  return { plan: { v: 2, date, week, final: { madeOn: date, asOf: date, kind: "평일", visitors: 0, weather: "", total, items } } as any, order: { v: 2, date, provisional: {}, final: {}, fail } };
+  return { plan: { v: 2, date, week, final: { madeOn: date, asOf: date, kind: "평일", visitors: 0, weather: "", total, items } } as any, order: { v: 2, date, provisional: {}, final: {}, fail, ...(extra ? { extra } : {}) } };
 }
 
 /** 그날 작업지시 문서 — undefined = 받는 중, null = 없음 */
