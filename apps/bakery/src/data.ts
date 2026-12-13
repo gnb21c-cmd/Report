@@ -7,8 +7,8 @@
 import { addDays, asFailInbox, asOrder, asPlan, BINARY_FROM, Board, hitReport, DEFAULT_LEARNED, emptyOrder, failInboxPut, floorCopy, withInbox, type FailInbox, validFloorKey, FINAL_LEAD, makeFinal, makeWeek, nowKst, sampleUntilYesterday, weekday, WEEK_PLAN_WEEKDAY, isEventDonkatsu, workSummary, type DayReport, type OrderDoc, type OrderLine, type PlanDoc, type WeatherMap, type WorkDoc, type WorkEventDoc } from "@report/core";
 
 export type Kind = "provisional" | "final";
-/** 저장 종류 — 잠정 · 최종 확정 + 생산 실패(생산한 날 상품성이 떨어져 버린 수량, 2026-11-04 사장님) */
-export type SaveKind = Kind | "fail";
+/** 저장 종류 — 잠정 · 최종 확정 + 생산한 날 기입: 폐기(생산실패 — 상품성이 떨어져 버린 수량, 2026-11-04) · 추가(작업지시보다 더 구운 수량, 2026-12-13 사장님) */
+export type SaveKind = Kind | "fail" | "extra";
 
 export interface Api {
   kind: "cloud" | "demo";
@@ -22,7 +22,7 @@ export interface Api {
   isAdmin?(): Promise<boolean>;
   /** 그날 카페 실적 (빵 판매 · 50% 할인) — 매출 금액은 화면에 쓰지 않음 */
   report(date: string): Promise<DayReport | null>;
-  /** 빵 몇 개를 잠정(provisional) 또는 최종(final) 확정 · 생산 실패(fail) 수량 — 있던 줄에 더해 씀 */
+  /** 빵 몇 개를 잠정(provisional) 또는 최종(final) 확정 · 생산 실패(fail) · 추가 생산(extra) 수량 — 있던 줄에 더해 씀 */
   confirm(date: string, kind: SaveKind, lines: Record<string, number>, by: string): Promise<OrderDoc>;
   /** 현장 명령서에서 생산실패 수량 적기 (현장 태블릿 · 근무자 화면 — 현장 기입함, 2026-11-04 사장님) → 그날 확정(기입함과 합친 것) */
   saveFail?(date: string, name: string, qty: number): Promise<OrderDoc | null>;

@@ -19,6 +19,9 @@ import {
   dayChangeAt,
   dayChanged,
   dayResult,
+  DAY_FINAL_TIME,
+  EXTRA_FROM,
+  extraQty,
   failOpen,
   failQty,
   validFloorKey,
@@ -54,6 +57,7 @@ import {
   type BreadResult,
   type HitReport,
   type OrderDoc,
+  type OrderLine,
   type OrderRow,
   type PlanDoc,
 } from "@report/core";
@@ -284,39 +288,60 @@ function FinalView({ api, today, who }: { api: Api; today: string; who: string }
           </button>
         ))}
       </div>
-      {/* 생산한 날(그날 아침 6시 뒤 · 지난 날)은 생산 수량을 바꾸지 않고 생산 실패 수량을 적음 (2026-11-04 사장님 — 11-01 에 만든 '생산한 날 수량 바꾸기'를 바꿈) */}
+      {/* 생산한 날(그날 아침 6시 뒤 · 지난 날)은 생산 수량을 바꾸지 않고 폐기(생산실패) · 추가 수량을 적음 (2026-11-04 · 12-13 사장님 — 11-01 에 만든 '생산한 날 수량 바꾸기'를 바꿈) */}
       {productionStarted(date, nowKst()) ? <FailEntry key={date} api={api} date={date} who={who} /> : <Confirm key={date} api={api} date={date} kind="final" who={who} inner />}
     </main>
   );
 }
 
+/** 생산한 날 기입 — 폐기(생산실패) · 추가 생산 (2026-12-13 사장님: 칸을 늘리지 않고 폐기 · 추가를 골라 −/+ 수량) */
+type Mark = "fail" | "extra";
+const MARKS: [Mark, string, string][] = [
+  ["fail", "− 폐기", "굽다가 상품성이 떨어져 판매 전에 버린 것"],
+  ["extra", "+ 추가", "작업지시보다 더 구운 것"],
+];
+/** 추가 생산 한 번에 적을 수 있는 수 (현장 기입함과 같은 끝) */
+const EXTRA_MAX = 999;
+
 /**
- * 생산 실패 기입 — 생산한 날(그날 아침 6시 뒤 · 지난 날). 생산 수량(작업지시 확정, 없으면 자동)은 그대로 두고
- * 생산 중 상품성이 떨어지게 구워져 판매 전에 버린 수량을 적음 → 판매를 시작한 수량 = 생산 − 실패
- * 현장 명령서 · 보고 앱 '생산실패' 칸에 바로 (2026-11-04 사장님)
+ * 생산한 날(그날 아침 6시 뒤 · 지난 날) 기입 — 작업지시 수량(확정, 없으면 자동)은 그대로 두고 칸 하나에 [− 폐기 / + 추가]를 골라 적음
+ * 폐기(생산실패) = 굽다가 상품성이 떨어져 판매 전에 버린 것 (2026-11-04) · 추가 = 작업지시보다 더 구운 것 (2026-12-13) — 저장은 따로(fail · extra)
+ * 제빵 매니저가 15 ~ 17시에 적은 수량이 그날 최종 생산(작업지시 + 추가) → 마감 자료(판매)와 견줌 · 현장 명령서 · 보고 앱에 바로
  */
 function FailEntry({ api, date, who }: { api: Api; date: string; who: string }) {
   const { plan, order, setOrder, err, loaded } = useDay(api, date);
+  // 지금 적는 쪽 — 위의 [− 폐기 / + 추가] (적던 수량은 바꿔도 남음)
+  const [mark, setMark] = useState<Mark>("fail");
+  // 적는 중인 수량 — 키 = "fail:빵" · "extra:빵"
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
-  // 그날 생산 = 작업지시(확정, 없으면 자동) — 현장 명령서 · 보고 앱과 같은 수량
+  // 그날 작업지시(확정, 없으면 자동) — 현장 명령서 · 보고 앱과 같은 수량
   const rows = sortBread(orderRows(plan, order, { date: "9999-12-31", time: "00:00" }).filter((r) => (r.qty || 0) > 0));
-  const made = (name: string) => rows.find((r) => r.name === name)?.qty || 0;
-  const failed = order?.fail || {};
-  const filled = (name: string) => (edit[name] ?? "") !== "";
-  const failOf = (name: string) => (filled(name) ? Math.max(0, Math.round(Number(edit[name]) || 0)) : failed[name]?.qty || 0);
+  const ordered = (name: string) => rows.find((r) => r.name === name)?.qty || 0;
+  const saved: Record<Mark, Record<string, OrderLine>> = { fail: order?.fail || {}, extra: order?.extra || {} };
+  const key = (m: Mark, name: string) => `${m}:${name}`;
+  const filled = (m: Mark, name: string) => (edit[key(m, name)] ?? "") !== "";
+  const qtyOf = (m: Mark, name: string) => (filled(m, name) ? Math.max(0, Math.round(Number(edit[key(m, name)]) || 0)) : saved[m][name]?.qty || 0);
   const save = async (names: string[], label: string) => {
-    const lines = Object.fromEntries(names.filter(filled).map((n) => [n, failOf(n)]));
-    if (!Object.keys(lines).length) return setMsg("실패 수량을 적어 주세요.");
-    const over = Object.keys(lines).filter((n) => lines[n] > made(n));
-    if (over.length) return setMsg(`생산보다 많이 적을 수 없습니다 — ${over.map((n) => `${breadLabel(n, date)} 생산 ${made(n)}개`).join(" · ")}`);
+    const parts: Record<Mark, Record<string, number>> = { fail: {}, extra: {} };
+    for (const n of names) for (const [m] of MARKS) if (filled(m, n)) parts[m][n] = qtyOf(m, n);
+    const lineCount = Object.keys(parts.fail).length + Object.keys(parts.extra).length;
+    if (!lineCount) return setMsg("폐기 · 추가 수량을 적어 주세요.");
+    const big = Object.keys(parts.extra).filter((n) => parts.extra[n] > EXTRA_MAX);
+    if (big.length) return setMsg(`추가는 ${EXTRA_MAX}개까지 적을 수 있습니다 — ${big.map((n) => breadLabel(n, date)).join(" · ")}`);
+    // 폐기는 그날 최종 생산(작업지시 + 추가)까지
+    const over = names.filter((n) => n in parts.fail || n in parts.extra).filter((n) => qtyOf("fail", n) > ordered(n) + qtyOf("extra", n));
+    if (over.length) return setMsg(`폐기를 최종 생산(지시 + 추가)보다 많이 적을 수 없습니다 — ${over.map((n) => `${breadLabel(n, date)} 최종 ${ordered(n) + qtyOf("extra", n)}개`).join(" · ")}`);
     setBusy(label);
     setMsg("");
     try {
-      setOrder(await api.confirm(date, "fail", lines, who));
-      setEdit((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !(k in lines))));
-      setMsg(`${label === "all" ? "적은 빵 모두" : breadLabel(label, date)} 생산 실패 수량을 저장했습니다.`);
+      // 폐기 · 추가를 따로 저장 (각각 문서를 새로 읽어 그 줄만 더해 씀 — 다른 빵 줄은 그대로)
+      let next = order;
+      for (const [m] of MARKS) if (Object.keys(parts[m]).length) next = await api.confirm(date, m, parts[m], who);
+      setOrder(next);
+      setEdit((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !names.some((n) => k === key("fail", n) || k === key("extra", n)))));
+      setMsg(`${label === "all" ? "적은 빵 모두" : breadLabel(label, date)} 폐기 · 추가 수량을 저장했습니다.`);
     } catch (e) {
       setMsg((e as CloudError).message);
     } finally {
@@ -327,59 +352,78 @@ function FailEntry({ api, date, who }: { api: Api; date: string; who: string }) 
   const changedAt = dayChanged(plan, order, date);
   // 합계는 판매용 빵만 (키친용 모닝빵은 따로)
   const sale = rows.filter((r) => !isKitchenBread(r.name));
-  const madeSum = sale.reduce((a, r) => a + (r.qty || 0), 0);
-  const failSum = sale.reduce((a, r) => a + failOf(r.name), 0);
+  const orderSum = sale.reduce((a, r) => a + (r.qty || 0), 0);
+  const extraSum = sale.reduce((a, r) => a + qtyOf("extra", r.name), 0);
+  const failSum = sale.reduce((a, r) => a + qtyOf("fail", r.name), 0);
+  const anyFilled = rows.some((r) => filled("fail", r.name) || filled("extra", r.name));
+  const [from, to] = DAY_FINAL_TIME.map((t) => Number(t.slice(0, 2)) - 12);
   return (
     <section style={{ display: "grid", gap: 10 }}>
       <section className="sticky">
         <div className="sticky-head">
-          <b>{shortLabel(date)} 생산 실패 기입</b>
-          <span className="warn">생산한 날 — 생산 수량은 그대로</span>
+          <b>{shortLabel(date)} 폐기 · 추가 기입</b>
+          <span className="warn">
+            오후 {from} ~ {to}시에 적은 수량 = 그날 최종 생산
+          </span>
         </div>
         <div className="sticky-sub">
-          굽다가 상품성이 떨어져 판매 전에 버린 수량을 적어 주세요 · 생산 <b>{count(madeSum, "개")}</b> − 실패 <b>{count(failSum, "개")}</b> = 판매 시작 <b>{count(madeSum - failSum, "개")}</b>
-          {rows.some((r) => isKitchenBread(r.name)) && " (키친용 모닝빵 따로)"} · 현장 명령서 · 보고 앱 '생산실패' 칸에 바로 들어감
+          지시 <b>{count(orderSum, "개")}</b> + 추가 <b>{count(extraSum, "개")}</b> = 최종 생산 <b>{count(orderSum + extraSum, "개")}</b> · 폐기 <b>{count(failSum, "개")}</b> → 판매 시작 <b>{count(orderSum + extraSum - failSum, "개")}</b>
+          {rows.some((r) => isKitchenBread(r.name)) && " (키친용 모닝빵 따로)"} · 마감 자료(판매)와 견줘 남음 · 폐기를 셈 · 현장 명령서 · 보고 앱에 바로 들어감
         </div>
-        <button className="primary big" disabled={!!busy || !rows.some((r) => filled(r.name))} onClick={() => save(rows.map((r) => r.name), "all")}>
-          {busy === "all" ? "저장 중…" : "적은 실패 수량 모두 저장"}
+        <div className="mark-pick" role="radiogroup" aria-label="적을 것 고르기">
+          {MARKS.map(([m, label, why]) => (
+            <button key={m} role="radio" aria-checked={mark === m} className={`${m}${mark === m ? " on" : ""}`} onClick={() => setMark(m)}>
+              <b>{label}</b>
+              <small>{why}</small>
+            </button>
+          ))}
+        </div>
+        <button className="primary big" disabled={!!busy || !anyFilled} onClick={() => save(rows.map((r) => r.name), "all")}>
+          {busy === "all" ? "저장 중…" : "적은 폐기 · 추가 수량 모두 저장"}
         </button>
         {msg && <p className="msg">{msg}</p>}
       </section>
       {err && <p className="error box">{err}</p>}
       {loaded && !err && !rows.length && <p className="empty box">이날은 작업지시가 없습니다.</p>}
       {rows.length > 0 && (
-        <div className="rows">
+        <div className={`rows pick-${mark}`}>
           <div className="row head">
             <span>제품명</span>
-            <span className="num">생산</span>
-            <span className="num">실패</span>
+            <span className="num">지시</span>
+            <span className="num">{mark === "fail" ? "− 폐기" : "+ 추가"}</span>
             <span />
           </div>
           {rows.map((r) => {
-            const f = failed[r.name];
-            const v = edit[r.name];
-            const now = failOf(r.name);
+            const f = saved.fail[r.name];
+            const x = saved.extra[r.name];
+            const s = saved[mark][r.name];
+            const v = edit[key(mark, r.name)];
+            const pending = filled("fail", r.name) || filled("extra", r.name);
+            const fin = (r.qty || 0) + qtyOf("extra", r.name);
+            const fail = qtyOf("fail", r.name);
             const changed = changedAt.get(r.name);
             return (
-              <div key={r.name} className={`row${f?.qty ? " done" : ""}`}>
+              <div key={r.name} className={`row${f?.qty || x?.qty ? " done" : ""}`}>
                 <span className="name">
                   <BreadName name={r.name} date={date} />
                   {isKitchenBread(r.name) && <small className="kitchen-tag"> 판매용 아님 · 플래터용</small>}
                   {changed && <small className="day-change"> 당일 변경 {changed}</small>}
-                  {now > 0 && <small className="muted"> 판매 시작 {Math.max(0, (r.qty || 0) - now)}개</small>}
-                  {f?.by === FAIL_BY_FLOOR && v == null && <small className="muted"> · 현장에서 적음 {dayChangeAt(f, date) || ""}</small>}
+                  {fail > 0 && <small className="mark-fail"> 폐기 {fail}</small>}
+                  {qtyOf("extra", r.name) > 0 && <small className="mark-extra"> 추가 {qtyOf("extra", r.name)}</small>}
+                  {(fail > 0 || fin !== (r.qty || 0)) && <small className="muted"> → 판매 시작 {Math.max(0, fin - fail)}개</small>}
+                  {f?.by === FAIL_BY_FLOOR && !filled("fail", r.name) && <small className="muted"> · 폐기는 현장에서 적음 {dayChangeAt(f, date) || ""}</small>}
                 </span>
                 <span className="num">{r.qty}</span>
                 <input
-                  className="num"
+                  className={`num ${mark}`}
                   inputMode="numeric"
-                  value={v ?? (f?.qty ? String(f.qty) : "")}
+                  value={v ?? (s?.qty ? String(s.qty) : "")}
                   placeholder="0"
-                  onChange={(e) => setEdit({ ...edit, [r.name]: e.target.value.replace(/[^0-9]/g, "") })}
-                  aria-label={`${r.name} 생산 실패 수량`}
+                  onChange={(e) => setEdit({ ...edit, [key(mark, r.name)]: e.target.value.replace(/[^0-9]/g, "") })}
+                  aria-label={`${r.name} ${mark === "fail" ? "폐기" : "추가"} 수량`}
                 />
-                <button className={f && v == null ? "ok" : "primary"} disabled={!!busy || !filled(r.name)} onClick={() => save([r.name], r.name)}>
-                  {busy === r.name ? "…" : f && v == null ? `✓ ${f.qty}` : "저장"}
+                <button className={s && !pending ? "ok" : "primary"} disabled={!!busy || !pending} onClick={() => save([r.name], r.name)}>
+                  {busy === r.name ? "…" : s && !pending ? `✓ ${s.qty}` : "저장"}
                 </button>
               </div>
             );
@@ -985,6 +1029,8 @@ function FloorTable({ api, start, today, tick }: { api: Api; start: string; toda
   const [chg, setChg] = useState<Set<string>[]>([]);
   // 첫 칸 날의 생산 실패 수량 (새 이름)
   const [fails, setFails] = useState<Map<string, number>>(new Map());
+  // 첫 칸 날 매니저가 적은 추가 생산 (새 이름 — 오늘 생산 칸에 '+추가', 2026-12-13)
+  const [extras, setExtras] = useState<Map<string, number>>(new Map());
   // 첫 칸 날 계획 이름 (새 이름 → 그날 이름 — 기입함에는 그날 이름으로 적음)
   const [orig0, setOrig0] = useState<Map<string, string>>(new Map());
   // 생산실패 적기 — 생산한 작업자가 현장에서 바로 (2026-11-04 사장님) · 그날 아침 6시 뒤 ~ 다음 날
@@ -1010,6 +1056,7 @@ function FloorTable({ api, start, today, tick }: { api: Api; start: string; toda
         // '변경' = 생산날 아침 6시 뒤 수량이 최종안과 달라진 빵만 (같은 수량 일괄 확정은 아님)
         setChg(all.map(({ d, plan, order }) => new Set([...dayChanged(plan, order, d).keys()].map(breadNewName))));
         setFails(failQty(all[0].order, true));
+        setExtras(extraQty(all[0].order, true));
         setOrig0(new Map(orderRows(all[0].plan, all[0].order, now).map((r) => [breadNewName(r.name), r.name])));
       })
       .catch((e) => live && setErr((e as Error).message));
@@ -1019,7 +1066,8 @@ function FloorTable({ api, start, today, tick }: { api: Api; start: string; toda
   }, [api, start, today, tick]);
   const saveFail = async (n: string) => {
     const q = Math.max(0, Math.round(Number(edit[n]) || 0));
-    const made = cols?.[0].get(n) ?? 0;
+    // 생산실패는 그날 최종 생산(작업지시 + 매니저가 적은 추가)까지
+    const made = (cols?.[0].get(n) ?? 0) + (extras.get(n) ?? 0);
     if (q > made) return setToast(`${n} — 오늘 생산 ${made}개보다 많이 적을 수 없습니다`);
     setBusy(n);
     try {
@@ -1041,12 +1089,14 @@ function FloorTable({ api, start, today, tick }: { api: Api; start: string; toda
     <>
       {cols[i].get(n) ?? "—"}
       {chg[i]?.has(n) && <small className="chg">변경</small>}
+      {i === 0 && extras.get(n) ? <small className="extra">+추가 {extras.get(n)}</small> : null}
     </>
   );
   const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))} (${WEEKDAY_KO[weekday(d)]})`;
   // 합계는 판매용 빵만 (키친용 모닝빵은 뺌)
   const sum = (i: number) => names.reduce((a, n) => a + (isKitchenBread(n) ? 0 : cols[i].get(n) ?? 0), 0);
   const failSum = names.reduce((a, n) => a + (isKitchenBread(n) ? 0 : fails.get(n) ?? 0), 0);
+  const extraSum = names.reduce((a, n) => a + (isKitchenBread(n) ? 0 : extras.get(n) ?? 0), 0);
   return (
     <div className="floor-wrap">
       <table className="floor-table">
@@ -1083,7 +1133,7 @@ function FloorTable({ api, start, today, tick }: { api: Api; start: string; toda
               </td>
               <td className={`num today hl hl-right${r === names.length - 1 ? " hl-bottom" : ""}`}>{cell(0, n)}</td>
               <td className="num fail-col">
-                {canFail && (cols[0].get(n) ?? 0) > 0 ? (
+                {canFail && (cols[0].get(n) ?? 0) + (extras.get(n) ?? 0) > 0 ? (
                   <span className="fail-edit">
                     <input
                       inputMode="numeric"
@@ -1113,7 +1163,10 @@ function FloorTable({ api, start, today, tick }: { api: Api; start: string; toda
             <td>합계</td>
             {dates.map((d, i) => (
               <Fragment key={d}>
-                <td className={`num${fin[i] ? "" : " tentative"}`}>{sum(i)}</td>
+                <td className={`num${fin[i] ? "" : " tentative"}`}>
+                  {sum(i)}
+                  {i === 0 && extraSum ? <small className="extra">+추가 {extraSum}</small> : null}
+                </td>
                 {i === 0 && <td className="num fail-col">{failSum || ""}</td>}
               </Fragment>
             ))}
@@ -1148,7 +1201,9 @@ function Result({ api, today }: { api: Api; today: string }) {
       live = false;
     };
   }, [api, date]);
-  const sum = (k: "made" | "sold" | "half" | "waste" | "fail") => (rows || []).reduce((a, r) => a + (r[k] || 0), 0);
+  const sum = (k: "made" | "sold" | "half" | "waste" | "fail" | "extra") => (rows || []).reduce((a, r) => a + (r[k] || 0), 0);
+  // 추가 생산을 적기 시작한 날부터 — 기입한 최종 생산(지시 + 추가 − 폐기)보다 더 팔린 빵 (2026-12-13)
+  const overOn = date >= EXTRA_FROM;
   const known = (rows || []).some((r) => r.made != null);
   return (
     <main className="content">
@@ -1163,7 +1218,7 @@ function Result({ api, today }: { api: Api; today: string }) {
           </button>
         </div>
         <p className="muted">
-          생산 = 생산 명령 수량, 더 팔렸으면 판매만큼(현장에서 더 만든 것) · 폐기 = 명령 − 판매(남은 빵은 모두 폐기) · 50% 할인 = 저녁 8시 30분 뒤 반값 판매 · 다음 날 아침 9시 10분 실적 수집 뒤 채워짐. 다음 {stepGroup(date) === "공휴일" ? "공휴일" : `${stepGroup(date)}요일`} 수량
+          생산 = 생산 명령 수량 + 추가(생산한 날 매니저 기입), 더 팔렸으면 판매만큼 · 실패 = 굽다가 버린 것 · 폐기 = 생산 − 실패 − 판매(남은 빵은 모두 폐기){overOn ? " · '더 팔림' = 기입한 최종 생산보다 더 팔린 빵 (추가 기입이 빠졌는지 확인)" : ""} · 50% 할인 = 저녁 8시 30분 뒤 반값 판매 · 다음 날 아침 9시 10분 실적 수집 뒤 채워짐. 다음 {stepGroup(date) === "공휴일" ? "공휴일" : `${stepGroup(date)}요일`} 수량
           {date >= SELL_OUT_RULE_FROM
             ? ` (매진 목표 저녁 ${Number(SELL_OUT_TARGET.slice(0, 2)) - 12}시 ${SELL_OUT_TARGET.slice(3)}분): 그 전에 다 팔림 +1 · 그 뒤 다 팔림 그대로 · 폐기 −1 (몽블랑은 5개 단위)`
             : ": 할인 없이 매진 +1 · 할인 있으며 매진 그대로 · 폐기 −1 (몽블랑은 5개 단위)"}
@@ -1189,8 +1244,12 @@ function Result({ api, today }: { api: Api; today: string }) {
                   <td>
                     <BreadName name={r.name} date={date} />
                     {r.made != null && r.made - (r.fail || 0) > 0 && r.sold >= r.made - (r.fail || 0) && (r.soldOut || r.last) && <span className="sold-out">다 팔림{r.last ? ` ${r.last}` : ""}</span>}
+                    {overOn && r.over ? <span className="over">{r.over}개 더 팔림</span> : null}
                   </td>
-                  <td className="num">{r.made == null ? "—" : producedOf(r)}</td>
+                  <td className="num">
+                    {r.made == null ? "—" : producedOf(r)}
+                    {r.extra ? <small className="mark-extra"> 추가 {r.extra}</small> : null}
+                  </td>
                   <td className="num">{r.fail || ""}</td>
                   <td className="num">{r.sold}</td>
                   <td className="num">{r.half || ""}</td>
@@ -1203,7 +1262,10 @@ function Result({ api, today }: { api: Api; today: string }) {
               ))}
               <tr className="sum">
                 <td>합계</td>
-                <td className="num">{known ? (rows || []).reduce((a, r) => a + (r.made == null ? 0 : producedOf(r)), 0) : "—"}</td>
+                <td className="num">
+                  {known ? (rows || []).reduce((a, r) => a + (r.made == null ? 0 : producedOf(r)), 0) : "—"}
+                  {sum("extra") ? <small className="mark-extra"> 추가 {sum("extra")}</small> : null}
+                </td>
                 <td className="num">{sum("fail") || ""}</td>
                 <td className="num">{sum("sold")}</td>
                 <td className="num">{sum("half")}</td>

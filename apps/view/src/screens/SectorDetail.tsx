@@ -19,6 +19,7 @@ import {
   breadLabel,
   breadTotals,
   dayResult,
+  EXTRA_FROM,
   producedOf,
   RECENT_DAYS,
   type BakeryProduct,
@@ -702,7 +703,7 @@ function BreadCount({ board, date, doc }: { board: Board; date: string; doc: Bak
       {open && sales && (
         // 마감 전 빵 숫자가 POS 영수증 어디까지인지 (2026-10-27 사장님: 19:45 ~ 48 에 판 빵이 20:00 숫자에 없었음)
         <p className="note muted">
-          POS 영수 {cafeAt ? hourMin(cafeAt) : "—"} 받음 · 마지막 빵 판매 {lastSale || "—"} · 남음 = 작업지시 − 생산실패 − POS 판매 (빵마다 0 밑으로 안 내려감 · 작업지시에 없는 빵 · 시식 · 현장에서 바꾼 수량은 모름)
+          POS 영수 {cafeAt ? hourMin(cafeAt) : "—"} 받음 · 마지막 빵 판매 {lastSale || "—"} · 남음 = 작업지시 + 추가생산 − 생산실패 − POS 판매 (빵마다 0 밑으로 안 내려감 · 작업지시에 없는 빵 · 시식 · 매니저가 아직 안 적은 추가 생산은 모름)
         </p>
       )}
       {sales && t.platter > 0 && (
@@ -713,9 +714,28 @@ function BreadCount({ board, date, doc }: { board: Board; date: string; doc: Bak
         // 생산 실패 — 생산 중 상품성이 떨어져 판매 전에 버린 것 (매니저가 생산한 날 적음, 2026-11-04 사장님)
         <p className="note muted">생산실패 {count(t.fail, "개")} — 굽다가 상품성이 떨어져 판매 전에 버린 것 (총 생산에 들어 있고 {open ? "남음" : "폐기"}에는 없음 · 총 생산 = 정가판매 + 할인판매 + 생산실패 + {open ? "남음" : "폐기"})</p>
       )}
+      {sales && t.extra > 0 && (
+        // 추가 생산 — 작업지시보다 더 구운 것 (매니저가 생산한 날 15 ~ 17시에 적음 = 그날 최종 생산, 2026-12-13 사장님)
+        <p className="note muted">추가생산 {count(t.extra, "개")} — 작업지시보다 더 구운 것 (매니저 기입 · 총 생산에 들어 있음 · 그날 최종 생산 = 작업지시 + 추가생산)</p>
+      )}
+      {sales && !open && date >= EXTRA_FROM && t.over > 0 && (
+        // 마감 자료와 견줌 — 기입한 최종 생산(작업지시 + 추가 − 생산실패)보다 더 팔린 빵 = 추가 기입이 빠졌거나 POS 이름이 다름
+        <p className="note warn">
+          기입한 최종 생산보다 더 팔린 빵 {count(t.over, "개")} — {overList(rows, date)} (추가생산 기입이 빠졌는지 확인)
+        </p>
+      )}
       {sheet && <BreadSheet date={date} rows={rows} kind={sheet} wasteLabel={wasteLabel} onClose={() => setSheet(null)} />}
     </>
   );
+}
+
+/** 더 팔린 빵 목록 글 — 많이 더 팔린 순 '소금빵 +3 · 몽블랑 +1' */
+function overList(rows: BreadResult[], date: string): string {
+  return rows
+    .filter((r) => r.over)
+    .sort((a, b) => (b.over || 0) - (a.over || 0) || a.name.localeCompare(b.name, "ko"))
+    .map((r) => `${breadLabel(r.name, date)} +${r.over}`)
+    .join(" · ");
 }
 
 /** 아래에서 올라오는 상품별 목록 — all: 생산 · 정가 · 할인 · 폐기 전체 (생산 많은 순) / waste: 폐기된 빵만 (폐기 많은 순) */
@@ -751,7 +771,10 @@ function BreadSheet({ date, rows, kind, wasteLabel, onClose }: { date: string; r
                 {list.map((r) => (
                   <tr key={r.name}>
                     <td>{breadLabel(r.name, date)}</td>
-                    <td className="num">{n(producedOf(r))}</td>
+                    <td className="num">
+                      {n(producedOf(r))}
+                      {r.extra ? <small className="muted"> 추가 {r.extra}</small> : null}
+                    </td>
                     <td className="num">{r.made == null ? "—" : n(r.fail ?? 0)}</td>
                     <td className="num">{n(r.full)}</td>
                     <td className="num">{n(r.half)}</td>
@@ -774,7 +797,7 @@ function BreadSheet({ date, rows, kind, wasteLabel, onClose }: { date: string; r
               </tfoot>
             </table>
             <p className="note muted">
-              생산 = 생산실패 + 정가판매 + 할인판매 + {wasteLabel === "폐기" ? "폐기" : "남음"} · 생산실패 = 굽다가 상품성이 떨어져 판매 전에 버린 것(매니저 기입) · {wasteLabel === "폐기" ? "폐기" : "남음"} = 작업지시(확정, 없으면 자동) 수량 − 생산실패 − 판매 · 작업지시에 없는 상품은 —
+              생산 = 생산실패 + 정가판매 + 할인판매 + {wasteLabel === "폐기" ? "폐기" : "남음"} · 생산실패 = 굽다가 상품성이 떨어져 판매 전에 버린 것(매니저 기입) · 추가 = 작업지시보다 더 구운 것(매니저 기입, 생산에 들어 있음) · {wasteLabel === "폐기" ? "폐기" : "남음"} = 작업지시(확정, 없으면 자동) 수량 + 추가 − 생산실패 − 판매 · 작업지시에 없는 상품은 —
             </p>
           </div>
         )}
@@ -1014,7 +1037,10 @@ function BreadTable({ board, date, doc }: { board: Board; date: string; doc: Bak
               {rows.map((r) => (
                 <tr key={r.name}>
                   <td>{breadLabel(r.name, date)}</td>
-                  <td className="num">{hasSales ? n(producedOf(r)) : "—"}</td>
+                  <td className="num">
+                    {hasSales ? n(producedOf(r)) : "—"}
+                    {hasSales && r.extra ? <small className="muted"> 추가 {r.extra}</small> : null}
+                  </td>
                   <td className={`num${r.fail ? " warn" : ""}`}>{hasSales && r.made != null ? n(r.fail ?? 0) : "—"}</td>
                   <td className="num">{hasSales ? n(r.full) : "—"}</td>
                   <td className="num">{hasSales ? n(r.half) : "—"}</td>
@@ -1037,7 +1063,7 @@ function BreadTable({ board, date, doc }: { board: Board; date: string; doc: Bak
             </tfoot>
           </table>
           <p className="note muted">
-            생산 = 생산실패 + 정가판매 + 할인판매 + 폐기 (현장에서 그날 수량이 바뀔 수 있어 지시 수량 대신) · 생산실패 = 굽다가 상품성이 떨어져 판매 전에 버린 것(매니저가 생산한 날 기입) · 정가판매 · 할인판매(저녁 8시 30분 뒤 50%) = 영수증 · 폐기 = 작업지시(확정, 없으면 자동) 수량 − 생산실패 − 판매 (일과 중 바뀐 양은 모름, 작업지시에 없는 상품은 —)
+            생산 = 생산실패 + 정가판매 + 할인판매 + 폐기 (현장에서 그날 수량이 바뀔 수 있어 지시 수량 대신) · 생산실패 = 굽다가 상품성이 떨어져 판매 전에 버린 것(매니저가 생산한 날 기입) · 추가 = 작업지시보다 더 구운 것(매니저가 생산한 날 15 ~ 17시 기입 — 그날 최종 생산 = 작업지시 + 추가) · 정가판매 · 할인판매(저녁 8시 30분 뒤 50%) = 영수증 · 폐기 = 최종 생산 − 생산실패 − 판매 (적지 않은 추가 생산은 모름, 작업지시에 없는 상품은 —)
             {open && " · 오늘은 마감 전이라 남음 = 작업지시 수량 − 생산실패 − 지금까지 판매 (마감 뒤 폐기로 바뀜)"}
             {rows.some((r) => r.platter) && " · 우유모닝빵 '+플래터'는 시그니처 플래터용(키친)으로 쓴 개수라 폐기에서 뺌"}
             {!doc && " · 이날은 작업지시 자료가 없어 생산 · 폐기는 비어 있습니다 (작업지시 앱을 쓰기 전)"}
