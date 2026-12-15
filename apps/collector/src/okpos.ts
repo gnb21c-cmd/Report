@@ -5,7 +5,7 @@
    공개 저장소라 실행 기록(로그)에는 매출 숫자 · 매장 이름 · 회사 이름을 남기지 않음
    ============================================================ */
 import { readFile } from "node:fs/promises";
-import { chromium, type Browser, type Frame, type Page } from "playwright";
+import { chromium, type Browser, type Dialog, type Frame, type Page } from "playwright";
 import * as XLSX from "xlsx";
 
 export const LOGIN = "https://nice.okpos.co.kr/login/login_form.jsp";
@@ -19,6 +19,18 @@ export const mask = (s: string) =>
     .replace(/\d{4,}/g, "#")
     .slice(0, 200);
 export const say = (...xs: unknown[]) => console.log(...xs);
+
+/** OK포스가 서버 작업으로 엑셀 받기를 잠시 막을 때 띄우는 안내 창 (2026-12-15 — 낮부터 엑셀을 누르면 이 창만 뜨고 파일이 안 와
+    칸마다 90초씩 헛기다리고 다시 로그인했음) */
+export const EXCEL_BLOCKED = /엑셀\s*다운로드를?\s*(?:잠시\s*)?제한/;
+export class OkposExcelBlocked extends Error {
+  constructor() {
+    super("OK포스가 엑셀 다운로드를 잠시 막아 둠 (OK포스 서버 작업 안내 창) — 풀리면 다음 차례부터 저절로 받음");
+    this.name = "OkposExcelBlocked";
+  }
+}
+/** 엑셀 받기를 OK포스가 막은 것인지 — 다시 로그인해도 소용없으니 바로 멈춤 */
+export const isExcelBlocked = (e: unknown) => e instanceof OkposExcelBlocked || (e as Error | undefined)?.name === "OkposExcelBlocked";
 
 /** 엑셀 → 행 × 칸 (입력 화면 excel.ts 와 같게) */
 export function readRows(buf: Uint8Array): unknown[][] {
@@ -150,10 +162,52 @@ export class Okpos {
     if (!done && !(rows > 0)) throw new Error("조회가 60초 안에 안 끝남");
     if (opts.allowEmpty && done && rows === 0) return { buf: new Uint8Array(), rows: 0, name: "" };
     const dl = this.page.waitForEvent("download", { timeout: 90000 });
-    await mf.evaluate(`doAction("excel", 1)`);
-    const d = await dl;
+    dl.catch(() => {}); // 막힘 안내가 먼저 오면 이 기다림은 버림
+    // 엑셀을 눌렀는데 '서버 작업으로 엑셀 다운로드를 잠시 제한' 창이 뜨면 90초를 기다리지 않고 바로 멈춤
+    let onDialog: ((d: Dialog) => void) | undefined;
+    const blocked = new Promise<never>((_, no) => {
+      onDialog = (d) => {
+        if (EXCEL_BLOCKED.test(d.message())) no(new OkposExcelBlocked());
+      };
+      this.page.on("dialog", onDialog);
+    });
+    blocked.catch(() => {});
+    let d: Awaited<typeof dl>;
+    try {
+      await mf.evaluate(`doAction("excel", 1)`);
+      d = await Promise.race([dl, blocked]);
+    } catch (e) {
+      if (isExcelBlocked(e)) say(`  화면 표 모양 (엑셀 대신 읽을 수 있는지 — 값 없이): ${await this.sheetShape(mf)}`);
+      throw e;
+    } finally {
+      if (onDialog) this.page.off("dialog", onDialog);
+    }
     const path = await d.path();
     if (!path) throw new Error("엑셀 파일을 못 받음");
     return { buf: new Uint8Array(await readFile(path)), rows, name: d.suggestedFilename() };
+  }
+
+  /** 조회한 표의 모양만 (머리 줄 이름 · 칸 수 · 줄 수 · 끝줄 합계 · 조회 방식 — 값은 읽지 않음).
+      엑셀이 막혔을 때 화면 표를 대신 읽을 수 있을지 나중에 정하려고 기록에 남김 */
+  async sheetShape(mf: Frame): Promise<string> {
+    const r = await mf
+      .evaluate(
+        `(() => {
+      const s = mySheet1;
+      const call = (n, ...a) => (typeof s[n] === "function" ? s[n](...a) : undefined);
+      const hr = Number(call("HeaderRows") ?? call("GetHeaderRows") ?? 1) || 1;
+      const lc = Number(call("LastCol")) || 0;
+      const heads = [];
+      for (let r = 0; r < Math.min(hr, 3); r++) { const row = []; for (let c = 0; c <= lc; c++) row.push(String(call("GetCellText", r, c) ?? "")); heads.push(row.join("|")); }
+      const last = Number(call("LastRow")) || 0;
+      const tail = String(call("GetCellText", last, 0) ?? "") + String(call("GetCellText", last, 1) ?? "");
+      const mode = call("GetSearchMode") ?? s.SearchMode ?? "?";
+      return { hr, cols: lc + 1, rows: Number(call("RowCount")) || 0, sum: /합계/.test(tail), mode: String(mode), heads };
+    })()`,
+      )
+      .catch((e: Error) => ({ err: e.message }));
+    if (r && typeof r === "object" && "err" in r) return `표 모양을 못 읽음 (${mask(String(r.err))})`;
+    const x = r as { hr: number; cols: number; rows: number; sum: boolean; mode: string; heads: string[] };
+    return [`머리 ${x.hr}줄 · 칸 ${x.cols}개 · 줄 ${x.rows > 999 ? "1000 넘음" : x.rows}개 · 끝줄 합계 ${x.sum ? "있음" : "없음"} · 조회 방식 ${mask(x.mode)}`, ...x.heads.map((h, i) => `머리 ${i + 1}: ${mask(h).slice(0, 200)}`)].join(" / ");
   }
 }

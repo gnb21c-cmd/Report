@@ -16,7 +16,7 @@ import { fbLogin, readDeskLive, readLive, readProducts, writeLive } from "./fire
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { NaverBook } from "./naverBook";
-import { mask, Okpos, readRows, say, type Store } from "./okpos";
+import { isExcelBlocked, mask, Okpos, readRows, say, type Store } from "./okpos";
 
 export const LIVE_BY = "자동 수집 (OKPOS, 마감 전)";
 export const LIVE_BY_NAVER = "자동 수집 (네이버 예약현황, 마감 전 — 입장한 것(이용완료)만)";
@@ -83,12 +83,15 @@ async function main() {
         problems.push(`OKPOS: ${mask((e2 as Error).message)}`);
       }
     }
+    let blocked = false; // OK포스가 엑셀 받기를 막아 둠 — 다른 매장도 같으니 다시 로그인하지 않고 이 칸은 끝
     for (const store of (ready ? ["cafe", "kids"] : []) as Store[]) {
+      if (blocked) break;
       try {
         let d: Awaited<ReturnType<typeof fetchDay>>;
         try {
           d = await fetchDay(store);
         } catch (e) {
+          if (isExcelBlocked(e)) throw e;
           say(`  ${LABEL[store]}: ${mask((e as Error).message)} → 새로 로그인해서 한 번 더`);
           await relogin();
           d = await fetchDay(store);
@@ -110,7 +113,10 @@ async function main() {
         if (!check || bad.length) throw new Error("검사에 걸려 올리지 않음"); // 틀린 숫자는 B 에 보내지 않음
         parts.push({ kind: store, part: r.part });
       } catch (e) {
-        problems.push(`${LABEL[store]}: ${mask((e as Error).message)}`);
+        if (isExcelBlocked(e)) {
+          blocked = true;
+          problems.push(`OKPOS: ${mask((e as Error).message)}`);
+        } else problems.push(`${LABEL[store]}: ${mask((e as Error).message)}`);
       }
     }
   } finally {
