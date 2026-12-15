@@ -21,6 +21,13 @@ const ROWS = [
   ["02", "0007", "반품", "", "15:31:54", "15:31:55", "000773", "", "갈릭바게트볼", "-1", "-5,000", "0", "-5,000"],
 ];
 const SUM = ["합계", "", "", "", "", "", "", "", "", "4", "28,000", "1,000", "27,000"];
+/** 값(GetCellValue) — 줄마다 값이 있고 영수증번호는 앞 0 이 빠진 숫자 · 금액은 쉼표 없음 (?numval=1) */
+const VALS = ROWS.reduce<string[][]>((acc, r) => {
+  const prev = acc[acc.length - 1];
+  const x = r.map((v, c) => (v === "" && prev && c <= 5 ? prev[c] : v.replace(/,/g, "")));
+  acc.push(x);
+  return acc;
+}, []).map((r) => r.map((v, c) => (c === 1 ? String(Number(v)) : v)));
 
 describe("엑셀 막힘 안내 알아보기", () => {
   it("OK포스 안내 글 · 띄어쓰기가 달라도 알아봄, 다른 알림은 아님", () => {
@@ -60,7 +67,7 @@ describe("화면 표 → 엑셀과 같은 행 × 칸 (gridTable)", () => {
     expect(gridTable(g({ heads: [top, HEAD] }), DAY).lines).toBe(5);
   });
   it("합계 줄과 다르면(다 안 읽힘) 안 씀 — 수량 · 실매출 · 총매출 · 할인 모두 견줌", () => {
-    expect(() => gridTable(g({ rows: ROWS.slice(0, 4) }), DAY)).toThrow(/합계 줄과 다름 \(수량 다름 · 실매출 다름 · 총매출 다름 · 할인 같음\)/);
+    expect(() => gridTable(g({ rows: ROWS.slice(0, 4) }), DAY)).toThrow(/합계 줄과 다름 \(수량 다름\(줄 합이 큼\) · 실매출 다름\(줄 합이 큼\) · 총매출 다름\(줄 합이 큼\) · 할인 같음\)/);
     const sum = SUM.map((v, i) => (i === 10 ? "28,100" : v)); // 총매출만 다름
     expect(() => gridTable(g({ sum }), DAY)).toThrow(/총매출 다름/);
   });
@@ -84,6 +91,16 @@ describe("화면 표 → 엑셀과 같은 행 × 칸 (gridTable)", () => {
     expect(sheet.lines[4]).toMatchObject({ refund: true, qty: -1, gross: -5000, net: -5000 });
     expect(sheet.lines.reduce((t, l) => t + l.net, 0)).toBe(27000);
   });
+  it("상품명이 빈 금액 줄도 엑셀처럼 셈 (버리면 합계가 어긋남) · 금액도 없는 빈 줄만 버림", () => {
+    const rows = [...ROWS, ["02", "0008", "매출", "", "16:00:00", "16:00:01", "", "", "", "1", "1,000", "0", "1,000"], ["", "", "", "", "", "", "", "", "", "", "", "", ""]];
+    const sum = ["합계", "", "", "", "", "", "", "", "", "5", "29,000", "1,000", "28,000"];
+    expect(gridTable(g({ rows, sum }), DAY).lines).toBe(6);
+  });
+  it("값으로 채워져 앞 0 이 빠진 영수증번호는 같은 자리 수로", () => {
+    const rows = ROWS.map((r, i) => (i === 2 ? r.map((v, c) => (c === 1 ? "6" : v)) : r));
+    const t = gridTable(g({ rows }), DAY);
+    expect(parseReceiptSheet(t.table).lines.map((l) => l.receipt)).toEqual(["0005", "0005", "0006", "0006", "0007"]);
+  });
   it("합계 줄이 없으면 다 읽었는지 몰라 안 씀", () => {
     expect(() => gridTable(g({ sum: null }), DAY)).toThrow(/합계 줄이 없어/);
   });
@@ -97,19 +114,27 @@ describe("화면 표 → 엑셀과 같은 행 × 칸 (gridTable)", () => {
 });
 
 /* 가짜 화면 — 조회(fnSearch)는 0.1초 뒤 끝, 엑셀(doAction)은 ?mode 에 따라 안내 창 · 파일 · 다른 알림 뒤 파일
-   표(mySheet1): 머리 0번 줄 · 줄 1 ~ n · 합계 줄은 ?sum=in(LastRow 안) · after(LastRow 바로 아래) · none · bad(합계가 다름) */
+   표(mySheet1): 머리 0번 줄 · 줄 1 ~ n · 합계 줄은 ?sum=in(LastRow 안) · after(LastRow 바로 아래) · none · bad(합계가 다름)
+   ?junk=1 — 진짜 OK포스처럼 표 밖 줄을 물으면 빈 글자가 아닌 -1 (2026-12-15 17:00 · 17:15 칸이 이것 때문에 '합계 줄과 다름')
+   ?lazy=1 — 4번째 줄부터는 글자(GetCellText)가 비고 값(GetCellValue)만 있음 · ?empty=1 — 영수증 없이 합계 줄(0)만 */
 const PAGE = `<!doctype html><meta charset="utf-8"><body>
 <input id="date1">
 <script>
   const q = new URLSearchParams(location.search);
-  const mode = q.get("mode"), sumAt = q.get("sum") || "in";
-  const HEAD = ${JSON.stringify(HEAD)}, ROWS = ${JSON.stringify(ROWS)};
-  const SUM = sumAt === "bad" ? ${JSON.stringify(SUM.map((v, i) => (i === 12 ? "30,000" : v)))} : ${JSON.stringify(SUM)};
+  const mode = q.get("mode"), sumAt = q.get("sum") || "in", junk = q.get("junk") === "1", lazy = q.get("lazy") === "1", empty = q.get("empty") === "1", numval = q.get("numval") === "1";
+  const VALS = ${JSON.stringify(VALS)};
+  const HEAD = ${JSON.stringify(HEAD)};
+  const ROWS = empty ? [] : ${JSON.stringify(ROWS)};
+  const SUM = empty ? HEAD.map((h, i) => (i === 0 ? "합계" : /수량|매출|할인/.test(h) ? "0" : "")) : sumAt === "bad" ? ${JSON.stringify(SUM.map((v, i) => (i === 12 ? "30,000" : v)))} : ${JSON.stringify(SUM)};
   const n = ROWS.length;
+  const last = sumAt === "after" || sumAt === "none" ? n : n + 1;
+  const out = (r, c) => (junk ? -1 : undefined);
+  const cell = (r, c) => (r === 0 ? HEAD[c] : r <= n ? ROWS[r - 1][c] : r === n + 1 && sumAt !== "none" ? SUM[c] : undefined);
   var mySheet1 = {
-    RowCount: () => n, HeaderRows: () => 1, LastCol: () => HEAD.length - 1,
-    LastRow: () => (sumAt === "after" || sumAt === "none" ? n : n + 1),
-    GetCellText: (r, c) => (r === 0 ? HEAD[c] : r <= n ? ROWS[r - 1][c] : r === n + 1 && sumAt !== "none" ? SUM[c] : undefined),
+    RowCount: () => (empty ? 1 : n), HeaderRows: () => 1, LastCol: () => HEAD.length - 1,
+    LastRow: () => last,
+    GetCellText: (r, c) => (r > last && !(sumAt === "after" && r === n + 1) ? out(r, c) : lazy && r > 3 && r <= n ? "" : cell(r, c)),
+    GetCellValue: (r, c) => (r > last && !(sumAt === "after" && r === n + 1) ? out(r, c) : r >= 1 && r <= n ? (numval ? VALS[r - 1][c] : String(cell(r, c)).replace(/,/g, "")) : cell(r, c)),
   };
   function fnSearch() { setTimeout(() => window.mySheet1_OnSearchEnd && window.mySheet1_OnSearchEnd(), 100); }
   function file() {
@@ -171,6 +196,63 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
       });
     }, 30_000);
 
+  it("진짜 OK포스처럼 표 밖 줄이 -1 을 돌려줘도 표 안 줄만 — 합계 줄과 일치 (2026-12-15 17:15 칸)", async () => {
+    await withOkpos("mode=blocked&sum=in&junk=1", async (ok, mf, log) => {
+      const d = await ok.download(mf, DAY, { allowEmpty: true });
+      expect(d.screen).toBe(true);
+      expect(d.rows).toBe(5);
+      const sheet = parseReceiptSheet(readRows(d.buf));
+      expect(sheet.lines).toHaveLength(5);
+      expect(sheet.sheetNet).toBe(27000);
+      expect(log.some((l) => /줄 5개 · 합계 줄과 일치 \(머리 1줄 · 마지막 줄 6 · 줄 수 5 · 읽은 줄 5 · 합계 줄 끝줄\)/.test(l))).toBe(true);
+      noValues(log);
+    });
+  }, 30_000);
+
+  it("합계 줄이 표 바로 아래여도 표 밖 -1 줄은 줄로 안 셈", async () => {
+    await withOkpos("mode=blocked&sum=after&junk=1", async (ok, mf) => {
+      const d = await ok.download(mf, DAY);
+      expect(d.rows).toBe(5);
+      expect(parseReceiptSheet(readRows(d.buf)).sheetNet).toBe(27000);
+    });
+  }, 30_000);
+
+  it("화면 글자가 비어 있는 줄은 값(GetCellValue)으로 — 합계 줄과 일치", async () => {
+    await withOkpos("mode=blocked&sum=in&junk=1&lazy=1", async (ok, mf) => {
+      const d = await ok.download(mf, DAY);
+      const sheet = parseReceiptSheet(readRows(d.buf));
+      expect(sheet.lines).toHaveLength(5);
+      expect(sheet.lines[3]).toMatchObject({ pos: "02", receipt: "0006", qty: 2, net: 9000 });
+      expect(sheet.sheetNet).toBe(27000);
+    });
+  }, 30_000);
+
+  it("합쳐 보여 빈 영수증번호 칸은 값(앞 0 빠짐)이 아니라 위 줄 글자로 — 포스 · 영수증 짝 그대로", async () => {
+    await withOkpos("mode=blocked&sum=in&junk=1&numval=1", async (ok, mf) => {
+      const sheet = parseReceiptSheet(readRows((await ok.download(mf, DAY)).buf));
+      expect(sheet.lines.map((l) => l.receipt)).toEqual(["0005", "0005", "0006", "0006", "0007"]);
+      expect(sheet.sheetNet).toBe(27000);
+    });
+  }, 30_000);
+
+  it("화면에 아직 안 그린 줄(글자가 모두 빔)은 그 줄 값으로 — 영수증번호도", async () => {
+    await withOkpos("mode=blocked&sum=in&junk=1&lazy=1&numval=1", async (ok, mf) => {
+      const sheet = parseReceiptSheet(readRows((await ok.download(mf, DAY)).buf));
+      expect(sheet.lines).toHaveLength(5);
+      expect(sheet.lines.map((l) => l.receipt)).toEqual(["0005", "0005", "0006", "0006", "0007"]);
+      expect(sheet.sheetNet).toBe(27000);
+    });
+  }, 30_000);
+
+  it("영수증 없이 합계 줄(0)만 있으면 — 키즈 마감 전 · 아침 확정(allowEmpty)은 0줄, 카페는 실패", async () => {
+    await withOkpos("mode=blocked&empty=1&junk=1", async (ok, mf, log) => {
+      const d = await ok.download(mf, DAY, { allowEmpty: true });
+      expect(d).toMatchObject({ rows: 0, screen: true });
+      expect(log.some((l) => /영수증 없음 \(합계 0\)/.test(l))).toBe(true);
+      await expect(ok.download(mf, DAY)).rejects.toThrow(/화면 표로도 못 읽음 — 화면 표에 영수증이 없음/);
+    });
+  }, 30_000);
+
   it("엑셀을 누르자마자(같은 순간) 안내 창이 떠도 화면 표로", async () => {
     await withOkpos("mode=blocked-now", async (ok, mf) => {
       const d = await ok.download(mf, DAY);
@@ -194,6 +276,8 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
         expect(Date.now() - t0).toBeLessThan(10_000);
         expect(String(e.message)).toMatch(/엑셀 다운로드를 잠시 막아 둠/);
         expect(String(e.message)).toMatch(why);
+        expect(log.some((l) => l.includes("화면 표로 못 읽음 — "))).toBe(true);
+        if (sum === "bad") expect(log.some((l) => /합계 줄과 다름 \(수량 같음 · 실매출 다름\(줄 합이 작음\)/.test(l) && !/다 안 읽혔을/.test(l))).toBe(true);
         const shape = log.find((l) => l.includes("화면 표 모양")) || "";
         expect(shape).toMatch(/머리 1줄 · 칸 13개 · 줄 5개/);
         expect(shape).toMatch(/포스번호\|영수증번호\|구분/);

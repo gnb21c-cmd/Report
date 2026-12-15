@@ -47,9 +47,24 @@ const gridNum = (v: string) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+/** 화면 표를 읽은 그대로 — info 는 기록용 표 모양(값 없음): 머리 줄 수 · 마지막 줄 번호 · 줄 수(RowCount) · 합계 줄 자리 · 소계 줄 수 */
+export type GridRead = {
+  heads: string[][];
+  rows: string[][];
+  sum: string[] | null;
+  date: string;
+  info?: { hr: number; lastRow: number; rowCount: number; sumAt: string; sub: number };
+};
+const SUM_AT: Record<string, string> = { end: "끝줄", in: "표 가운데", below: "표 바로 아래", sumtext: "합계 칸(GetSumText)", none: "없음" };
+/** 표 모양 한 줄 (값 없음) — 못 읽었을 때 기록에 */
+export function gridInfo(g: GridRead): string {
+  const i = g.info;
+  return i ? `머리 ${i.hr}줄 · 마지막 줄 ${i.lastRow} · 줄 수 ${i.rowCount} · 읽은 줄 ${g.rows.length} · 합계 줄 ${SUM_AT[i.sumAt] || i.sumAt}${i.sub ? ` · 소계 줄 ${i.sub}` : ""}` : `읽은 줄 ${g.rows.length}`;
+}
+
 /** 화면 표(머리 · 줄 · 합계 줄 글자) → 엑셀과 같은 행 × 칸 — 합계 줄 실매출 · 수량이 줄마다 더한 값과 딱 맞을 때만 (아니면 까닭을 던짐)
-    엑셀 위쪽 '조회일자' 줄도 만들어 넣어 날짜 검사가 그대로 되게 함 */
-export function gridTable(g: { heads: string[][]; rows: string[][]; sum: string[] | null; date: string }, date: string): { table: string[][]; lines: number } {
+    엑셀 위쪽 '조회일자' 줄도 만들어 넣어 날짜 검사가 그대로 되게 함. 영수증이 하나도 없고 합계가 0 이면 lines 0 (엑셀 '출력할 자료가 없습니다'와 같음) */
+export function gridTable(g: GridRead, date: string): { table: string[][]; lines: number } {
   if (normDay(g.date) !== date) throw new Error(`화면 조회일자가 요청한 날과 다름`);
   const cols = Math.max(0, ...g.heads.map((h) => h.length), ...g.rows.map((r) => r.length));
   // 머리 = 칸마다 맨 아래 머리 줄 글자 (비면 위 줄)
@@ -81,15 +96,27 @@ export function gridTable(g: { heads: string[][]; rows: string[][]; sum: string[
   let prev: string[] | null = null;
   for (const r0 of g.rows) {
     const r = Array.from({ length: cols }, (_, c) => String(r0[c] ?? "").trim());
-    if (!r[cName]) continue;
+    // 상품명이 빈 줄은 금액도 없을 때만 버림 (엑셀에는 있는 줄 — 버리면 합계가 어긋남)
+    if (!r[cName] && !money.some(([, c]) => gridNum(r[c]) !== 0)) continue;
     if (prev) for (const c of merged) if (!r[c]) r[c] = prev[c];
     rows.push(r);
     prev = r;
   }
-  if (!rows.length) throw new Error("화면 표에 줄이 없음");
   const sumOf = (rs: string[][], c: number) => Math.round(rs.reduce((t, r) => t + gridNum(r[c]), 0));
   const target = money.filter(([k, c]) => k === "수량" || k === "실매출" || String(g.sum![c] ?? "").trim() !== "");
-  const same = (rs: string[][]) => target.every(([, c]) => sumOf(rs, c) === Math.round(gridNum(g.sum![c] ?? "")));
+  const want = (c: number) => Math.round(gridNum(g.sum![c] ?? ""));
+  const same = (rs: string[][]) => target.every(([, c]) => sumOf(rs, c) === want(c));
+  // 영수증번호 · 포스번호가 값으로 채워져 앞 0 이 빠진 줄(170)은 다른 줄과 같은 자리 수(0170)로 — 포스 · 영수증 짝이 어긋나지 않게
+  for (const c of [at(["영수증번호", "영수번호"]), at(["포스번호", "포스"])].filter((c) => c >= 0)) {
+    const lens = new Map<number, number>();
+    for (const r of rows) if (/^\d+$/.test(r[c])) lens.set(r[c].length, (lens.get(r[c].length) || 0) + 1);
+    const w = [...lens.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
+    for (const r of rows) if (/^\d+$/.test(r[c]) && r[c].length < w) r[c] = r[c].padStart(w, "0");
+  }
+  if (!rows.length) {
+    if (target.every(([, c]) => want(c) === 0)) return { table: [[`조회일자 : ${date}`], head], lines: 0 };
+    throw new Error("화면 표에 줄이 없는데 합계 줄은 0 이 아님 — 다 안 읽혔을 수 있어 안 씀");
+  }
   // 매출은 더하고 반품은 뺌 — 엑셀처럼 반품 줄이 음수면 그대로, 화면이 반품을 양수로 보이면 음수로 바꿔 견줌
   let use = rows;
   if (!same(rows) && cKind >= 0) {
@@ -98,8 +125,14 @@ export function gridTable(g: { heads: string[][]; rows: string[][]; sum: string[
     );
     if (same(flipped)) use = flipped;
   }
-  if (!same(use))
-    throw new Error(`화면 표 줄을 더한 값이 합계 줄과 다름 (${target.map(([k, c]) => `${k} ${sumOf(use, c) === Math.round(gridNum(g.sum![c] ?? "")) ? "같음" : "다름"}`).join(" · ")}) — 다 안 읽혔을 수 있어 안 씀`);
+  if (!same(use)) {
+    // 값은 남기지 않고 같음 · 다름과 어느 쪽이 큰지만 (줄을 덜 읽었는지 · 더 읽었는지 알게)
+    const how = ([k, c]: [string, number]) => {
+      const a = sumOf(use, c), b = want(c);
+      return `${k} ${a === b ? "같음" : a > b ? "다름(줄 합이 큼)" : "다름(줄 합이 작음)"}`;
+    };
+    throw new Error(`화면 표 줄을 더한 값이 합계 줄과 다름 (${target.map(how).join(" · ")}) — 다 안 읽혔을 수 있어 안 씀`);
+  }
   const sumRow = Array.from({ length: cols }, (_, c) => (c === 0 ? "합계" : String(g.sum![c] ?? "").trim()));
   return { table: [[`조회일자 : ${date}`], head, ...use, sumRow], lines: use.length };
 }
@@ -259,16 +292,26 @@ export class Okpos {
     } catch (e) {
       if (!isExcelBlocked(e)) throw e;
       // 엑셀 대신 화면 표 — 사람이 보는 것과 같은 줄 · 합계 (사장님 2026-12-15)
+      let g: GridRead | null = null;
       try {
-        const g = await this.readGrid(mf);
+        g = await this.readGrid(mf);
         const t = gridTable(g, date);
-        say(`  엑셀이 막혀 화면 표로 읽음 — 줄 ${t.lines}개 · 합계 줄과 일치`);
+        if (t.lines === 0) {
+          say(`  엑셀이 막혀 화면 표로 읽음 — 영수증 없음 (합계 0)`);
+          if (opts.allowEmpty) return { buf: new Uint8Array(), rows: 0, name: "", screen: true };
+          throw new Error("화면 표에 영수증이 없음");
+        }
+        say(`  엑셀이 막혀 화면 표로 읽음 — 줄 ${t.lines}개 · 합계 줄과 일치 (${gridInfo(g)})`);
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(t.table), "화면");
-        return { buf: new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer), rows, name: "화면 표", screen: true };
+        return { buf: new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer), rows: t.lines, name: "화면 표", screen: true };
       } catch (e2) {
+        const why = (e2 as Error).message;
+        // 과정 기록에도 까닭 · 읽은 표 모양 (값 없이) — 수집 기록 줄은 길면 잘려서 (2026-12-15)
+        say(`  화면 표로 못 읽음 — ${mask(why).replace(/ — 다 안 읽혔을 수 있어 안 씀$/, "")}`);
+        if (g) say(`  읽은 표 (값 없이): ${gridInfo(g)}`);
         say(`  화면 표 모양 (값 없이): ${await this.sheetShape(mf)}`);
-        throw new OkposExcelBlocked(mask((e2 as Error).message));
+        throw new OkposExcelBlocked(mask(why));
       }
     } finally {
       if (onDialog) this.page.off("dialog", onDialog);
@@ -278,30 +321,44 @@ export class Okpos {
     return { buf: new Uint8Array(await readFile(path)), rows, name: d.suggestedFilename() };
   }
 
-  /** 조회한 화면 표 글자 그대로 — 머리 줄 · 줄 · 합계 줄 · 조회일자 (값은 기록에 남기지 않음, 메모리에서만 엑셀 모양으로) */
-  async readGrid(mf: Frame): Promise<{ heads: string[][]; rows: string[][]; sum: string[] | null; date: string }> {
+  /** 조회한 화면 표 글자 그대로 — 머리 줄 · 줄 · 합계 줄 · 조회일자 (값은 기록에 남기지 않음, 메모리에서만 엑셀 모양으로)
+      줄은 머리 아래 ~ LastRow 까지만 읽음 — 진짜 OK포스 표는 표 밖 줄을 물으면 빈 글자가 아닌 엉뚱한 값을 돌려줘
+      줄로 더해지면 합계가 어긋났음 (2026-12-15 17:00 · 17:15 칸: 카페 · 키즈 모두 '합계 줄과 다름'). 합계 줄은 표 안(진짜 OK포스 —
+      끝줄이 합계)에서 찾고, 없을 때만 바로 아래 두 줄에서 '합계'가 든 줄만 · 그다음 GetSumText. 숫자 칸 글자가 비면 값(GetCellValue)으로 */
+  async readGrid(mf: Frame): Promise<GridRead> {
     return (await mf.evaluate(`(() => {
       const s = mySheet1;
       const call = (n, ...a) => { try { return typeof s[n] === "function" ? s[n](...a) : undefined; } catch (e) { return undefined; } };
       const hr = Number(call("HeaderRows") ?? call("GetHeaderRows") ?? 1) || 1;
       const lc = Number(call("LastCol")) || 0;
-      const text = (r, c) => { const v = call("GetCellText", r, c); return v == null ? "" : String(v); };
-      const row = (r) => { const out = []; for (let c = 0; c <= lc; c++) out.push(text(r, c)); return out; };
-      const heads = []; for (let r = 0; r < hr; r++) heads.push(row(r));
-      const last = Math.max(Number(call("LastRow")) || 0, hr - 1 + (Number(call("RowCount")) || 0));
-      const rows = []; let sum = null;
-      // 합계 줄이 마지막 줄 안 · 바로 아래 어느 쪽이어도 찾게 몇 줄 더 봄 (없는 줄은 빈 글자)
-      for (let r = hr; r <= last + 3; r++) {
+      const rc = Number(call("RowCount")) || 0;
+      const lr = Number(call("LastRow"));
+      const last = Number.isFinite(lr) && lr >= hr - 1 ? lr : hr - 1 + rc;
+      const str = (v) => (v == null ? "" : String(v));
+      const heads = []; for (let r = 0; r < hr; r++) { const h = []; for (let c = 0; c <= lc; c++) h.push(str(call("GetCellText", r, c))); heads.push(h); }
+      // 글자가 비면 값(GetCellValue)으로 — 숫자 칸(수량 · 금액)만. 영수증번호 · 시각처럼 합쳐 보이는 칸은 비면 위 줄 값으로 채움(gridTable —
+      // 값 모양이 달라질 수 있어: 0170 → 170). 다만 상품명 글자까지 빈 줄(화면에 아직 안 그린 줄)은 그 줄 칸 모두 값으로
+      const hn = (c) => heads.map((x) => x[c] || "").join(" ").replace(/\\s+/g, "");
+      const numCol = []; let nameCol = -1;
+      for (let c = 0; c <= lc; c++) { const h = hn(c); numCol.push(/수량|매출|할인액|가액|부가세/.test(h)); if (nameCol < 0 && /상품명/.test(h)) nameCol = c; }
+      const row = (r) => {
+        const t = []; for (let c = 0; c <= lc; c++) t.push(str(call("GetCellText", r, c)));
+        const blank = nameCol >= 0 && !t[nameCol].trim() && !!str(call("GetCellValue", r, nameCol)).trim();
+        return t.map((v, c) => (v.trim() || !(blank || numCol[c]) ? v : str(call("GetCellValue", r, c))));
+      };
+      const isSum = (x) => /합\\s*계/.test(x.slice(0, 5).join(" "));
+      const rows = []; let sum = null; let sumAt = "none"; let sub = 0;
+      for (let r = hr; r <= last; r++) {
         const x = row(r);
-        const lead = x.slice(0, 5).join(" ");
-        if (/합\s*계/.test(lead)) { sum = x; continue; }
-        if (/소\s*계/.test(lead)) continue;
+        if (isSum(x)) { sum = x; sumAt = r === last ? "end" : "in"; continue; }
+        if (/소\\s*계/.test(x.slice(0, 5).join(" "))) { sub++; continue; }
         if (x.some((v) => v.trim())) rows.push(x);
       }
-      if (!sum && typeof s.GetSumText === "function") { const x = []; for (let c = 0; c <= lc; c++) { let v = ""; try { v = String(s.GetSumText(0, c) ?? ""); } catch (e) {} x.push(v); } if (x.some((v) => v.trim())) sum = x; }
+      if (!sum) for (let r = last + 1; r <= last + 2 && !sum; r++) { const x = row(r); if (isSum(x)) { sum = x; sumAt = "below"; } }
+      if (!sum && typeof s.GetSumText === "function") { const x = []; for (let c = 0; c <= lc; c++) { let v = ""; try { v = String(s.GetSumText(0, c) ?? ""); } catch (e) {} x.push(v); } if (x.some((v) => v.trim())) { sum = x; sumAt = "sumtext"; } }
       const d = document.getElementById("date1");
-      return { heads, rows, sum, date: d ? String(d.value) : "" };
-    })()`)) as { heads: string[][]; rows: string[][]; sum: string[] | null; date: string };
+      return { heads, rows, sum, date: d ? String(d.value) : "", info: { hr, lastRow: last, rowCount: rc, sumAt, sub } };
+    })()`)) as GridRead;
   }
 
   /** 조회한 표의 모양만 (머리 줄 이름 · 칸 수 · 줄 수 · 끝줄 합계 · 조회 방식 — 값은 읽지 않음).
