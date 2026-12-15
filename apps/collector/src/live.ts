@@ -83,14 +83,13 @@ async function main() {
         problems.push(`OKPOS: ${mask((e2 as Error).message)}`);
       }
     }
-    let blocked = false; // OK포스가 엑셀 받기를 막아 둠 — 다른 매장도 같으니 다시 로그인하지 않고 이 칸은 끝
     for (const store of (ready ? ["cafe", "kids"] : []) as Store[]) {
-      if (blocked) break;
       try {
         let d: Awaited<ReturnType<typeof fetchDay>>;
         try {
           d = await fetchDay(store);
         } catch (e) {
+          // 엑셀이 막히고 화면 표로도 못 읽음 — 다시 로그인해도 같음
           if (isExcelBlocked(e)) throw e;
           say(`  ${LABEL[store]}: ${mask((e as Error).message)} → 새로 로그인해서 한 번 더`);
           await relogin();
@@ -100,6 +99,7 @@ async function main() {
           say(`  ${LABEL[store]}: 아직 영수증 없음`);
           continue;
         }
+        if (d.screen) say(`  ${LABEL[store]}: 엑셀 대신 화면 표`);
         const sheet = parseReceiptSheet(readRows(d.buf));
         if (sheet.from && (sheet.from !== date || sheet.to !== date)) throw new Error("엑셀 조회일자가 다름");
         const r = buildStorePart({ store, date, file: `OKPOS 마감 전 ${LABEL[store]}`, sheet, sectorOf: sectorLookup(table) });
@@ -113,10 +113,7 @@ async function main() {
         if (!check || bad.length) throw new Error("검사에 걸려 올리지 않음"); // 틀린 숫자는 B 에 보내지 않음
         parts.push({ kind: store, part: r.part });
       } catch (e) {
-        if (isExcelBlocked(e)) {
-          blocked = true;
-          problems.push(`OKPOS: ${mask((e as Error).message)}`);
-        } else problems.push(`${LABEL[store]}: ${mask((e as Error).message)}`);
+        problems.push(`${LABEL[store]}: ${mask((e as Error).message)}`);
       }
     }
   } finally {

@@ -13,7 +13,7 @@
 import { addDays, buildStorePart, dayRange, emptySalesPart, parseReceiptSheet, partCheck, sectorLookup } from "@report/core";
 import { fbLogin, readCafePiece, readProducts, readStores, writeCafePiece, writeLines, writeStores } from "./firebase";
 import type { Frame } from "playwright";
-import { isExcelBlocked, mask, Okpos, OkposExcelBlocked, readRows, say, type Store } from "./okpos";
+import { isExcelBlocked, mask, Okpos, readRows, say, type Store } from "./okpos";
 
 /** 정한 시간 안에 안 끝나면 실패 */
 const timeout = <T>(p: Promise<T>, ms: number) => {
@@ -59,34 +59,21 @@ async function main() {
     ok = await Okpos.open();
     await start();
   };
-  // OK포스가 엑셀 받기를 막아 두면(서버 작업 안내 창 — 2026-12-15) 남은 칸도 같으니 다시 로그인하지 않고 바로 실패
-  let blocked = false;
-  const fetchDay = async (store: Store, date: string) => {
-    if (blocked) throw new OkposExcelBlocked();
-    try {
-      return await timeout(
-        (async () => {
-          await ok.pickShop(mf, store);
-          // 키즈는 판매 없는 날이 있음 — 조회가 끝나고 0건이면 파일 없이 rows 0
-          return ok.download(mf, date, { allowEmpty: store === "kids" });
-        })(),
-        120_000,
-      );
-    } catch (e) {
-      if (isExcelBlocked(e)) blocked = true;
-      throw e;
-    }
-  };
-  /** 한 번 더 — 막힘이면 다시 로그인하지 않음 */
+  const fetchDay = (store: Store, date: string) =>
+    timeout(
+      (async () => {
+        await ok.pickShop(mf, store);
+        // 키즈는 판매 없는 날이 있음 — 조회가 끝나고 0건이면 파일 없이 rows 0
+        // 엑셀이 막히면(서버 작업 안내 창 — 2026-12-15) 화면 표를 읽음 (합계 줄과 맞을 때만, okpos.ts download)
+        return ok.download(mf, date, { allowEmpty: store === "kids" });
+      })(),
+      120_000,
+    );
+  /** 한 번 더 — 엑셀이 막히고 화면 표로도 못 읽었으면 다시 로그인해도 같으니 그대로 실패 */
   const retry = async (e: unknown, why: string) => {
     if (isExcelBlocked(e)) throw e;
     say(`${why}: ${mask((e as Error).message)} → 다시 로그인해서 한 번 더`);
     await restart();
-  };
-  const blockedOnce = (label: string, e: unknown) => {
-    if (!isExcelBlocked(e)) return false;
-    if (!problems.some((p) => p.startsWith("OKPOS: "))) problems.push(`OKPOS: ${mask((e as Error).message)} (${label}부터)`);
-    return true;
   };
   const range = dates.length > 1;
   let sent = 0;
@@ -119,7 +106,7 @@ async function main() {
           sent++;
           say(`${date}: 50% 할인 채움`);
         } catch (e) {
-          if (!blockedOnce(date, e)) problems.push(`${date}: ${mask((e as Error).message)}`);
+          problems.push(`${date}: ${mask((e as Error).message)}`);
         }
         continue;
       }
@@ -142,7 +129,8 @@ async function main() {
             await retry(e, `${date} ${LABEL[store]}`);
             d = await fetchDay(store, date);
           }
-          const file = `OKPOS 자동 ${date} ${LABEL[store]}.xls`;
+          const file = `OKPOS 자동 ${date} ${LABEL[store]}${d.screen ? " (화면 표)" : ""}.xls`;
+          if (d.screen) say(`${date} ${LABEL[store]}: 엑셀이 막혀 화면 표로 읽음`);
           if (d.rows === 0) {
             // 키즈 포스 판매 없음 — 오케이포스 영수증 0건
             const r = emptySalesPart(store, date, file, sectorLookup(table));
@@ -167,7 +155,7 @@ async function main() {
           }
           out.push({ kind: store, part: r.part, file, lines: r.lines });
         } catch (e) {
-          if (!blockedOnce(`${date} ${LABEL[store]}`, e)) problems.push(`${date} ${LABEL[store]}: ${mask((e as Error).message)}`);
+          problems.push(`${date} ${LABEL[store]}: ${mask((e as Error).message)}`);
         }
       }
       if (fb && !dry && out.length) {
@@ -202,7 +190,7 @@ async function main() {
             sent++;
           }
         } catch (e) {
-          if (!blockedOnce(`${date} 키즈 다시 확인`, e)) problems.push(`${date} 키즈 다시 확인: ${mask((e as Error).message)}`);
+          problems.push(`${date} 키즈 다시 확인: ${mask((e as Error).message)}`);
         }
       }
     }
