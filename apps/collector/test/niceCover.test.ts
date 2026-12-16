@@ -33,6 +33,9 @@ const LATE_LOGIN = (ms: number) => `<!doctype html><meta charset="utf-8"><title>
   setTimeout(() => { document.body.innerHTML = '<input type="password" id="pw">'; }, ${ms});
 </script></body>`;
 const DOWN_LOGIN = `<!doctype html><meta charset="utf-8"><title>NIBS</title><body><div>시스템 점검 중입니다. 22:00 ~ 23:00 (가맹점 1234567)</div></body>`;
+/* 빈 로그인 화면 — 화면 파일은 다 왔는데 엔진 스크립트가 오류로 멈춤 (2026-12-15 ~ 17 '빈 화면 (요소 0개)') */
+const BLANK_LOGIN = `<!doctype html><meta charset="utf-8"><title></title><script src="/websquare/javascript.wq?q=/bootloader"></script><body><script>throw new Error("WebSquare engine 20261215 not ready")</script></body>`;
+const FORM_LOGIN = `<!doctype html><meta charset="utf-8"><title>NIBS</title><body><input type="password" id="pw"></body>`;
 
 /* 가짜 통합거래조회 — 아이디 끝은 진짜 나이스와 같게(_body_sbx_CatIdS · _body_wfm_day_ibx_frDay · _body_btn_Search) */
 const P = "mf_tac_layout_contents_body_";
@@ -85,7 +88,11 @@ const SEARCH_HTML = `<!doctype html><meta charset="utf-8"><body style="margin:0;
 
 const CHROME = ["/opt/pw-browsers/chromium-1243/chrome-linux64/chrome", chromium.executablePath()].find((p) => p && existsSync(p));
 describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", () => {
-  async function withNibs<T>(go: (nb: Nibs, log: string[]) => Promise<T>, opts: { loginDown?: boolean; loginHtml?: string } = {}) {
+  /** 가짜 나이스 — loginByWay: 받는 방식(서버가 대신 · 크롬이 직접)마다 다른 로그인 화면, rootHtml: 나이스 첫 화면 */
+  async function withNibs<T>(
+    go: (nb: Nibs, log: string[]) => Promise<T>,
+    opts: { loginDown?: boolean; loginHtml?: string; loginByWay?: { relay: string; direct: string }; rootHtml?: string } = {},
+  ) {
     const orig = chromium.launch.bind(chromium);
     (chromium as any).launch = (o: any = {}) => orig({ ...o, executablePath: CHROME });
     const nb = await Nibs.open();
@@ -93,8 +100,11 @@ describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", (
     const ctx = (nb as any).ctx;
     await ctx.route(/nibs\.nicevan\.co\.kr/, async (route: any) => {
       const u = new URL(route.request().url());
-      if (u.pathname === new URL(NIBS_LOGIN).pathname && opts.loginDown) return route.abort("connectionrefused");
-      if (u.pathname === new URL(NIBS_LOGIN).pathname && opts.loginHtml) return route.fulfill({ contentType: "text/html", body: opts.loginHtml });
+      const login = u.pathname === new URL(NIBS_LOGIN).pathname;
+      if ((login || u.pathname === "/") && opts.loginDown) return route.abort("connectionrefused");
+      if (login && opts.loginByWay) return route.fulfill({ contentType: "text/html", body: nb.direct ? opts.loginByWay.direct : opts.loginByWay.relay });
+      if (login && opts.loginHtml) return route.fulfill({ contentType: "text/html", body: opts.loginHtml });
+      if (u.pathname === "/" && opts.rootHtml) return route.fulfill({ contentType: "text/html", body: opts.rootHtml });
       if (u.pathname === new URL(NIBS_MAIN).pathname) return route.fulfill({ contentType: "text/html", body: SEARCH_HTML });
       return route.fulfill({ body: "" });
     });
@@ -106,6 +116,7 @@ describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", (
     } finally {
       console.log = say0;
       await nb.close();
+      Nibs.preferDirect = false;
     }
   }
   const open = async (nb: Nibs, q: string) => {
@@ -166,7 +177,7 @@ describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", (
         expect(e!.message).toBe("로그인 칸(아이디)을 못 찾음");
         expect(log.some((l) => /새로고침하지 않고 더 기다림/.test(l))).toBe(true);
         expect(log.some((l) => /로그인 칸 나옴 \(\d+초\)/.test(l))).toBe(true);
-        expect(log.some((l) => /덜 열려 새로고침/.test(l))).toBe(false);
+        expect(log.some((l) => /로그인 칸이 없음 —/.test(l))).toBe(false);
       },
       { loginHtml: LATE_LOGIN(4000) },
     );
@@ -177,8 +188,12 @@ describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", (
       async (nb, log) => {
         nb.loginWait = { first: 800, again: 800, most: 5000 };
         const e = await nb.login("tester01", "x").catch((x) => x as Error);
-        expect(e!.message).toMatch(/^로그인 칸\(비밀번호\)을 못 찾음 — 빈 화면 \(요소 \d+개\) · 나이스 화면이 덜 열림$/);
-        expect(log.some((l) => /덜 열려 새로고침/.test(l))).toBe(true);
+        expect(e!.message).toMatch(
+          /^로그인 칸\(비밀번호\)을 못 찾음 — 빈 화면 \(요소 \d+개\) · 나이스 화면이 덜 열림 · 서버가 대신 받은 로그인 화면 · 크롬이 직접 받은 로그인 화면 · 크롬이 직접 받은 나이스 첫 화면 모두$/,
+        );
+        expect(log.some((l) => /로그인 칸이 없음 — 서버가 대신 받음 · 요소 \d+개 .* → 크롬이 직접 받아 로그인 화면 다시 엶/.test(l))).toBe(true);
+        expect(log.some((l) => /→ 크롬이 직접 받아 나이스 첫 화면 다시 엶/.test(l))).toBe(true);
+        expect(Nibs.preferDirect).toBe(false);
       },
       { loginHtml: LATE_LOGIN(60000) },
     );
@@ -189,8 +204,63 @@ describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", (
         expect(e!.message).toMatch(/^로그인 칸\(비밀번호\)을 못 찾음 — 나이스 점검 안내 화면 'NIBS 시스템 점검 중입니다/);
         expect(e!.message).not.toMatch(/1234567/);
         expect(log.some((l) => /\[로그인 칸 없음\] 주소 .* 요소 \d+개/.test(l))).toBe(true);
+        // 점검 안내면 다른 받는 방식 · 첫 화면으로 다시 열지 않음
+        expect(log.some((l) => /로그인 칸이 없음 —/.test(l))).toBe(false);
       },
       { loginHtml: DOWN_LOGIN },
+    );
+  }, 120_000);
+
+  it("서버가 대신 받은 로그인 화면이 빈 채로 멈추면 크롬이 직접 받아 다시 엶 · 다음 수집은 그 방식부터 (2026-12-17)", async () => {
+    await withNibs(
+      async (nb, log) => {
+        nb.loginWait = { first: 1500, again: 3000, most: 8000 };
+        expect(nb.direct).toBe(false);
+        const e = await nb.login("tester01", "x").catch((x) => x as Error);
+        // 비밀번호 칸은 찾았고(크롬이 직접 받은 화면) 그다음 아이디 칸이 없어 멈춤
+        expect(e!.message).toBe("로그인 칸(아이디)을 못 찾음");
+        expect(nb.direct).toBe(true);
+        // 빈 화면의 모양 · 화면 오류를 남김 (숫자 가림)
+        expect(log.some((l) => /\[화면 오류\] WebSquare engine # not ready/.test(l))).toBe(true);
+        expect(log.some((l) => /로그인 칸이 없음 — 서버가 대신 받음 · 요소 \d+개 · 전체 \d+개 · 글자 \d+ · 스크립트 2개 \(\/websquare\/javascript\.wq, \(글\)\) · 파일 받음 \d+ · 못 받음 \d+ · 오는 중 0 · 화면 오류 1개 → 크롬이 직접 받아 로그인 화면 다시 엶/.test(l))).toBe(true);
+        expect(log.some((l) => /로그인 칸 나옴 — 크롬이 직접 받은 로그인 화면/.test(l))).toBe(true);
+        expect(log.every((l) => !/20261215/.test(l))).toBe(true);
+      },
+      { loginByWay: { relay: BLANK_LOGIN, direct: FORM_LOGIN } },
+    );
+    // 같은 서버의 다음 수집 — 크롬이 직접 받는 방식부터 (빈 화면을 20초 헛기다리지 않음)
+    Nibs.preferDirect = true;
+    await withNibs(
+      async (nb, log) => {
+        nb.loginWait = { first: 1500, again: 3000, most: 8000 };
+        expect(nb.direct).toBe(true);
+        const e = await nb.login("tester01", "x").catch((x) => x as Error);
+        expect(e!.message).toBe("로그인 칸(아이디)을 못 찾음");
+        expect(log.some((l) => /로그인 칸이 없음 —/.test(l))).toBe(false);
+        expect(log.some((l) => /로그인 화면 열림 \(크롬이 직접 받음 · 응답 200 · text\/html/.test(l))).toBe(true);
+      },
+      { loginByWay: { relay: BLANK_LOGIN, direct: FORM_LOGIN } },
+    );
+  }, 120_000);
+
+  it("두 받는 방식 모두 빈 로그인 화면이면 나이스 첫 화면으로 · 끝내 없으면 화면 오류까지 까닭으로", async () => {
+    await withNibs(
+      async (nb, log) => {
+        nb.loginWait = { first: 800, again: 800, most: 5000 };
+        const e = await nb.login("tester01", "x").catch((x) => x as Error);
+        expect(e!.message).toBe("로그인 칸(아이디)을 못 찾음");
+        expect(log.some((l) => /로그인 칸 나옴 — 크롬이 직접 받은 나이스 첫 화면/.test(l))).toBe(true);
+        expect(Nibs.preferDirect).toBe(true);
+      },
+      { loginByWay: { relay: BLANK_LOGIN, direct: BLANK_LOGIN }, rootHtml: FORM_LOGIN },
+    );
+    await withNibs(
+      async (nb) => {
+        nb.loginWait = { first: 800, again: 800, most: 5000 };
+        const e = await nb.login("tester01", "x").catch((x) => x as Error);
+        expect(e!.message).toMatch(/^로그인 칸\(비밀번호\)을 못 찾음 — 빈 화면 \(요소 \d+개\) · 나이스 화면이 덜 열림 · .* 모두 · 화면 오류 'WebSquare engine # not ready'$/);
+      },
+      { loginByWay: { relay: BLANK_LOGIN, direct: BLANK_LOGIN }, rootHtml: BLANK_LOGIN },
     );
   }, 120_000);
 });

@@ -7,10 +7,12 @@
    ============================================================ */
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { chromium, type Browser, type BrowserContext, type Download, type Frame, type Locator, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Download, type Frame, type Locator, type Page, type Request, type Route } from "playwright";
 import { mask, say } from "./okpos";
 
 export const NIBS = "https://nibs.nicevan.co.kr/";
+/** 나이스 화면 파일 주소 (서버가 대신 받아 넘겨줄 때 · 크롬이 직접 받는 파일을 셀 때) */
+const NIBS_HOST = /nibs\.nicevan\.co\.kr/;
 
 /** 통합거래조회 위 '거래집계내역' 합계 줄 */
 export interface NiceSummary {
@@ -49,6 +51,8 @@ const hide = (t: string, id: string) =>
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 240);
+/** 기록용 나이스 파일 주소 — 물음표 뒤를 떼고 앞 주소를 뺌 (숫자 가림) */
+const pathOf = (u: string) => mask(u.replace(/[?;#].*$/, "").replace(/^https:\/\/nibs\.nicevan\.co\.kr/, ""));
 const byName = (f: Frame, t: string) => f.getByText(loose(t)).or(f.getByRole("button", { name: loose(t) })).or(f.locator(`input[type=button][value="${t}"], input[type=submit][value="${t}"]`));
 /** 누르기가 왜 안 됐는지 — Playwright 오류의 진행 기록에서 막은 것 한 줄 (덮은 요소 · 안 보임 · 움직임 …, 숫자 가림) */
 export function blockedWhy(e: unknown): string {
@@ -130,6 +134,19 @@ export class Nibs {
   inflight = 0;
   /** 로그인 칸 기다리기 (밀리초) — 처음 · 새로고침 뒤 · 화면 파일이 아직 오는 중일 때 가장 길게 (시험은 짧게 바꿔 씀) */
   loginWait = { first: 20000, again: 25000, most: 150000 };
+  /** 나이스 화면 파일을 크롬이 직접 받는지 — false 면 서버가 대신 받아 넘겨줌(route — 해외 접속이 끊기던 때 넣은 것) (2026-12-17) */
+  direct = false;
+  /** 크롬이 직접 받는 동안 아직 다 안 온 나이스 화면 파일 */
+  live = new Set<Request>();
+  /** 나이스 화면 파일 — 받음 · 못 받음 (빈 화면일 때 까닭으로) */
+  files = { ok: 0, failed: 0 };
+  /** 로그인 전 화면 오류 (스크립트 오류 · 콘솔 오류, 숫자 가림) — 빈 화면일 때 까닭으로 */
+  jsErrors: string[] = [];
+  /** 앞 수집에서 로그인 칸이 나온 받는 방식 — 서버가 켜져 있는 동안 다음 수집은 그 방식부터 (2026-12-17) */
+  static preferDirect = false;
+  private relay: ((route: Route) => Promise<void>) | null = null;
+  private routed = false;
+  private loggedIn = false;
   private constructor(
     private browser: Browser,
     private ctx: BrowserContext,
@@ -150,7 +167,8 @@ export class Nibs {
     const n = new Nibs(browser, ctx, page);
     // 나이스 서버가 해외(GitHub) 접속을 가끔 끊음 (ERR_CONNECTION_CLOSED · EMPTY_RESPONSE) → 요청마다 조금 쉬고 3번까지 다시 받음
     // 다시 받기는 그 파일 · 그 요청만 (로그인을 새로 하는 것 아님). 넘겨주기(302)는 브라우저가 따라가게 그대로 돌려줌
-    await ctx.route(/nibs\.nicevan\.co\.kr/, async (route) => {
+    // 2026-12-17 — 이 방식(서버가 대신 받아 넘겨줌)으로 로그인 화면이 빈 채로 멈추면 크롬이 직접 받는 방식으로 바꿔 다시 엶 (login · useDirect)
+    n.relay = async (route) => {
       n.inflight++;
       try {
         for (let i = 0; i < 4; i++) {
@@ -158,7 +176,9 @@ export class Nibs {
             const res = await route.fetch({ maxRedirects: 0, timeout: 40000 });
             if (i > 0 && n.failLogs++ < 15) say(`[다시 받음 ${i}번째] ${mask(route.request().url().replace(/[?;].*$/, "").replace(/^https:\/\/nibs\.nicevan\.co\.kr/, ""))}`);
             return await route.fulfill({ response: res });
-          } catch {
+          } catch (e) {
+            // 왜 못 받았는지 (2026-12-17 — 예전엔 말없이 다시 받아 까닭이 안 남았음)
+            if (n.failLogs++ < 15) say(`[대신 받기 실패 ${i + 1}번째] ${pathOf(route.request().url())} — ${mask(String((e as Error)?.message || e).split("\n")[0]).slice(0, 120)}`);
             await new Promise((r) => setTimeout(r, 700 * (i + 1)));
           }
         }
@@ -166,23 +186,66 @@ export class Nibs {
       } finally {
         n.inflight--;
       }
-    });
+    };
+    await n.useDirect(Nibs.preferDirect);
     const watch = (p: Page) => {
       p.on("dialog", async (d) => {
         say(`[알림창] ${mask(d.message())}`);
         await d.accept().catch(() => {});
       });
       p.on("download", (d) => n.downloads.push(d));
+      // 크롬이 직접 받는 나이스 화면 파일 — 오는 중 · 받음 · 못 받음 (서버가 대신 받을 때도 받음 · 못 받음은 여기서 셈)
+      p.on("request", (r) => {
+        if (n.direct && NIBS_HOST.test(r.url())) n.live.add(r);
+      });
+      p.on("requestfinished", (r) => {
+        n.live.delete(r);
+        if (NIBS_HOST.test(r.url())) n.files.ok++;
+      });
       p.on("requestfailed", (r) => {
-        if (n.failLogs++ < 15) say(`[연결 실패] ${mask(r.url().replace(/[?;].*$/, "").replace(/^https:\/\/nibs\.nicevan\.co\.kr/, ""))} — ${r.failure()?.errorText || ""}`);
+        n.live.delete(r);
+        if (NIBS_HOST.test(r.url())) n.files.failed++;
+        if (n.failLogs++ < 15) say(`[연결 실패] ${pathOf(r.url())} — ${r.failure()?.errorText || ""}`);
       });
       p.on("response", (r) => {
-        if (r.status() >= 400 && n.failLogs++ < 15) say(`[응답 ${r.status()}] ${mask(r.url().replace(/[?;].*$/, "").replace(/^https:\/\/nibs\.nicevan\.co\.kr/, ""))}`);
+        if (r.status() >= 400 && n.failLogs++ < 15) say(`[응답 ${r.status()}] ${pathOf(r.url())}`);
+      });
+      // 화면 오류 — 화면 파일은 다 왔는데 그려지지 않을 때 까닭 (로그인 전만, 숫자 가림)
+      p.on("pageerror", (e) => n.jsError(String((e as Error)?.message || e)));
+      p.on("console", (m) => {
+        if (m.type() === "error") n.jsError(`콘솔 ${m.text()}`);
       });
     };
     watch(page);
     ctx.on("page", watch);
     return n;
+  }
+
+  /** 받는 방식 — direct = 크롬이 직접 받음 · 아니면 서버가 대신 받아 넘겨줌 (2026-12-17) */
+  private async useDirect(direct: boolean) {
+    if (direct && this.routed) {
+      await this.ctx.unroute(NIBS_HOST, this.relay!);
+      this.routed = false;
+    }
+    if (!direct && !this.routed) {
+      await this.ctx.route(NIBS_HOST, this.relay!);
+      this.routed = true;
+    }
+    this.direct = direct;
+  }
+
+  /** 아직 다 안 온 나이스 화면 파일 — 서버가 대신 받는 것 + 크롬이 직접 받는 것 */
+  pending() {
+    return this.inflight + this.live.size;
+  }
+
+  /** 로그인 전 화면 오류 한 줄 (6개까지 · 숫자 · 메일 · 이름 가림) */
+  jsError(m: string) {
+    if (this.loggedIn || this.jsErrors.length >= 6) return;
+    const t = hide(m, "").slice(0, 140);
+    if (!t || this.jsErrors.includes(t)) return;
+    this.jsErrors.push(t);
+    say(`[화면 오류] ${t}`);
   }
 
   /** 로그아웃하고 닫음 — 세션을 남기면 다음 접속을 나이스가 막기도 함 */
@@ -349,27 +412,49 @@ export class Nibs {
         return el;
       }
       const spent = Date.now() - start;
-      if (spent >= this.loginWait.most || (spent >= ms && this.inflight <= 0)) return null;
+      if (spent >= this.loginWait.most || (spent >= ms && this.pending() <= 0)) return null;
       if (spent >= ms && !told) {
         told = true;
-        say(`로그인 칸이 아직 없음 — 나이스 화면 파일 ${this.inflight}개가 아직 오는 중이라 새로고침하지 않고 더 기다림`);
+        say(`로그인 칸이 아직 없음 — 나이스 화면 파일 ${this.pending()}개가 아직 오는 중이라 새로고침하지 않고 더 기다림`);
       }
       await this.page.waitForTimeout(500);
     }
   }
 
-  /** 로그인 칸이 없을 때 나이스가 보여 준 화면 한 마디 (2026-12-16 — 밤 22시대 로그인 칸이 안 나와 까닭을 몰랐음)
-      점검 안내 · 빈 화면(화면 파일이 덜 옴 = 나이스 서버가 느림) · 다른 화면 글. 로그인 전 공개 화면이라 손님 · 매출 자료 없음 — 그래도 숫자 · 메일 · 아이디는 가림 */
-  private async loginSeen(id: string): Promise<string> {
-    const seen = (await this.page
+  /** 지금 화면 글 (제목 · 본문 400자) · 요소 수 */
+  private async seen(): Promise<{ t: string; x: string; n: number }> {
+    return (await this.page
       .evaluate(`(() => ({ t: document.title || "", x: ((document.body && document.body.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 400), n: document.querySelectorAll("body *").length }))()`)
       .catch(() => ({ t: "", x: "", n: -1 }))) as { t: string; x: string; n: number };
+  }
+
+  /** 지금 화면 모양 한 줄 — 요소 · 스크립트(파일 주소, 숫자 가림) · 화면 파일 받음 · 못 받음 · 오는 중 · 화면 오류 (2026-12-17 — 빈 화면의 까닭을 보려고)
+      로그인 전 공개 화면이라 손님 · 매출 자료 없음 */
+  private async pageShape(): Promise<string> {
+    const s = (await this.page
+      .evaluate(
+        `(() => ({ n: document.querySelectorAll("body *").length, all: document.getElementsByTagName("*").length, len: document.documentElement ? document.documentElement.outerHTML.length : 0, js: Array.from(document.scripts).map((x) => (x.getAttribute("src") || "").replace(/^https?:\\/\\/[^/]+/, "").replace(/[?#;].*$/, "") || "(글)") }))()`,
+      )
+      .catch(() => null)) as { n: number; all: number; len: number; js: string[] } | null;
+    const files = `파일 받음 ${this.files.ok} · 못 받음 ${this.files.failed} · 오는 중 ${this.pending()}`;
+    if (!s) return `화면을 못 읽음 · ${files}`;
+    const js = s.js.length ? ` (${s.js.slice(0, 4).map((x) => mask(x)).join(", ")})` : "";
+    return `${this.direct ? "크롬이 직접 받음" : "서버가 대신 받음"} · 요소 ${s.n}개 · 전체 ${s.all}개 · 글자 ${s.len} · 스크립트 ${s.js.length}개${js} · ${files} · 화면 오류 ${this.jsErrors.length}개`;
+  }
+
+  /** 로그인 칸이 없을 때 나이스가 보여 준 화면 한 마디 (2026-12-16 — 밤 22시대 로그인 칸이 안 나와 까닭을 몰랐음)
+      점검 안내 · 빈 화면 · 다른 화면 글 + 해 본 길 + 첫 화면 오류. 로그인 전 공개 화면이라 손님 · 매출 자료 없음 — 그래도 숫자 · 메일 · 아이디는 가림 */
+  private async loginSeen(id: string, tried = ""): Promise<string> {
+    const seen = await this.seen();
     const text = hide(`${seen.t} ${seen.x}`, id);
-    const slow = this.inflight > 0 ? ` · 화면 파일 ${this.inflight}개가 아직 오는 중 (나이스 서버가 느림)` : "";
-    say(`[로그인 칸 없음] 주소 ${this.where()} · 제목 · 글 '${text.slice(0, 200) || "(없음)"}' · 요소 ${seen.n}개${slow}`);
+    const n = this.pending();
+    const slow = n > 0 ? ` · 화면 파일 ${n}개가 아직 오는 중 (나이스 서버가 느림)` : "";
+    say(`[로그인 칸 없음] 주소 ${this.where()} · 제목 · 글 '${text.slice(0, 200) || "(없음)"}' · ${await this.pageShape()}${slow}`);
+    const way = tried ? ` · ${tried}` : "";
+    const err = this.jsErrors.length ? ` · 화면 오류 '${this.jsErrors[0].slice(0, 90)}'` : "";
     if (NIBS_DOWN.test(`${seen.t} ${seen.x}`)) return `나이스 점검 안내 화면 '${text.slice(0, 80)}'${slow}`;
-    if (!seen.x) return `빈 화면 (요소 ${seen.n}개)${slow || " · 나이스 화면이 덜 열림"}`;
-    return `다른 화면 '${text.slice(0, 80)}'${slow}`;
+    if (!seen.x) return `빈 화면 (요소 ${seen.n}개)${slow || " · 나이스 화면이 덜 열림"}${way}${err}`;
+    return `다른 화면 '${text.slice(0, 80)}'${slow}${way}`;
   }
 
   /** 지금 창 주소 (물음표 뒤 · 숫자 가림) */
@@ -380,30 +465,64 @@ export class Nibs {
       .join(" | ");
   }
 
+  /** 화면 열기 — null 이면 열림, 아니면 못 연 까닭 (숫자 가림) */
+  private async openPage(url: string, label: string): Promise<string | null> {
+    // 90초 — 서버가 대신 받을 때 파일마다 40초 × 4번까지 다시 받는데(위 relay) 예전엔 화면 열기를 40초에 끊어 다시 받기가 소용없었음 (2026-12-16)
+    let why = "";
+    const res = await this.page.goto(url, { waitUntil: "domcontentloaded", timeout: 90000 }).catch((e) => {
+      why = mask(String(e.message).split("\n")[0]).replace(/^page\.goto:\s*/, "").replace(/\s+at\s+https?:\S+$/, "").slice(0, 120);
+      return null;
+    });
+    if (res && res.status() < 400) {
+      say(`${label} 열림 (${this.direct ? "크롬이 직접 받음" : "서버가 대신 받음"} · 응답 ${res.status()} · ${mask(res.headers()["content-type"] || "종류 모름")})`);
+      return null;
+    }
+    if (res) why = `응답 ${res.status()}`;
+    say(`${label} 열기 실패 (${this.direct ? "크롬이 직접 받음" : "서버가 대신 받음"}): ${why || "응답 없음"}`);
+    return why || "응답 없음";
+  }
+
   async login(id: string, pw: string, otp?: NiceOtp) {
     const p = this.page;
-    let res: Awaited<ReturnType<Page["goto"]>> = null;
+    // 로그인 칸이 나올 때까지 세 길 (2026-12-17 — 12/15 밤부터 새벽 · 아침까지 '빈 화면 (요소 0개)': 화면 파일은 다 왔는데(오는 중 0) 그려지지 않았고,
+    //   예전엔 같은 방식(서버가 대신 받아 넘겨줌)으로 새로고침만 해서 늘 같았음)
+    //   ① 앞 수집에서 된 받는 방식으로 로그인 화면 → ② 다른 받는 방식으로 로그인 화면 → ③ 크롬이 직접 나이스 첫 화면(로그인 화면 주소가 바뀌었을 때)
+    //   점검 안내 화면이면 더 하지 않음. 열리지 않으면 5 · 10초 쉬고 다음 길
+    const first = this.direct;
+    const ways = [
+      { direct: first, url: NIBS_LOGIN, label: "로그인 화면", wait: this.loginWait.first },
+      { direct: !first, url: NIBS_LOGIN, label: "로그인 화면", wait: this.loginWait.again },
+      { direct: true, url: NIBS, label: "나이스 첫 화면", wait: this.loginWait.again },
+    ];
+    let pwBox: Locator | null = null;
+    let opened = false;
     let why = "";
-    for (let i = 0; i < 3; i++) {
-      // 90초 — 파일마다 40초 × 4번까지 다시 받는데(위 route) 예전엔 화면 열기를 40초에 끊어 다시 받기가 소용없었음 (2026-12-16)
-      res = await p.goto(NIBS_LOGIN, { waitUntil: "domcontentloaded", timeout: 90000 }).catch((e) => {
-        why = mask(String(e.message).split("\n")[0]).replace(/^page\.goto:\s*/, "").replace(/\s+at\s+https?:\S+$/, "").slice(0, 120);
-        say(`로그인 화면 열기 실패 (${i + 1}번째): ${why}`);
-        return null;
-      });
-      if (res && res.status() < 400) break;
-      if (res) why = `응답 ${res.status()}`;
-      await p.waitForTimeout(5000 * (i + 1));
+    const tried: string[] = [];
+    for (const [i, w] of ways.entries()) {
+      if (i > 0) {
+        say(`로그인 칸이 없음 — ${opened ? await this.pageShape() : `못 엶 (${why})`} → ${w.direct ? "크롬이 직접 받아" : "서버가 대신 받아"} ${w.label} 다시 엶`);
+        if (!opened) await p.waitForTimeout(5000 * i);
+      }
+      await this.useDirect(w.direct);
+      const bad = await this.openPage(w.url, w.label);
+      if (bad) {
+        why = bad;
+        continue;
+      }
+      opened = true;
+      tried.push(`${w.direct ? "크롬이 직접" : "서버가 대신"} 받은 ${w.label}`);
+      pwBox = await this.loginBox(w.wait);
+      if (pwBox) {
+        if (i > 0) say(`로그인 칸 나옴 — ${w.direct ? "크롬이 직접" : "서버가 대신"} 받은 ${w.label} (이 서버는 다음 수집도 이 받는 방식부터)`);
+        break;
+      }
+      const s = await this.seen();
+      if (NIBS_DOWN.test(`${s.t} ${s.x}`)) break; // 점검 안내 — 다른 길도 같음
     }
-    // 3번 다 못 열면 까닭 (2026-12-13 — 예전엔 '(undefined)' 로만 남아 나이스가 멈췄는지 · 막혔는지 몰랐음)
-    if (!res || res.status() >= 400) throw new Error(`로그인 화면을 못 엶 — 3번 다 (${res ? `응답 ${res.status()}` : why || "응답 없음"}) · 나이스 서버 점검이나 접속 장애일 수 있음`);
-    let pwBox = await this.loginBox(this.loginWait.first);
-    if (!pwBox) {
-      say("로그인 화면이 덜 열려 새로고침");
-      await p.goto(NIBS_LOGIN, { waitUntil: "domcontentloaded", timeout: 90000 });
-      pwBox = await this.loginBox(this.loginWait.again);
-    }
-    if (!pwBox) throw new Error(`로그인 칸(비밀번호)을 못 찾음 — ${await this.loginSeen(id)}`);
+    // 하나도 못 열면 까닭 (2026-12-13 — 예전엔 '(undefined)' 로만 남아 나이스가 멈췄는지 · 막혔는지 몰랐음)
+    if (!opened) throw new Error(`로그인 화면을 못 엶 — 3번 다 (${why || "응답 없음"}) · 나이스 서버 점검이나 접속 장애일 수 있음`);
+    if (!pwBox) throw new Error(`로그인 칸(비밀번호)을 못 찾음 — ${await this.loginSeen(id, tried.length > 1 ? `${tried.join(" · ")} 모두` : "")}`);
+    Nibs.preferDirect = this.direct;
     // 아이디 칸 = 비밀번호 칸 앞의 보이는 글 칸
     const idBox = await this.visible((f) => f.locator("input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=radio])"));
     if (!idBox) throw new Error("로그인 칸(아이디)을 못 찾음");
@@ -470,6 +589,7 @@ export class Nibs {
       await p.waitForTimeout(1000);
     }
     if (inside) {
+      this.loggedIn = true;
       say("로그인 됨");
       return;
     }
