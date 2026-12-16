@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
-import { blockedWhy, Nibs, NIBS_LOGIN, NIBS_MAIN } from "../src/nibs";
+import { blockedWhy, Nibs, NIBS_DOWN, NIBS_LOGIN, NIBS_MAIN } from "../src/nibs";
 
 describe("막힌 까닭 한 줄", () => {
   it("Playwright 진행 기록에서 덮은 요소 줄을 꺼냄 · 숫자 가림", () => {
@@ -22,7 +22,17 @@ describe("막힌 까닭 한 줄", () => {
     expect(why).not.toMatch(/12345/);
     expect(blockedWhy(new Error("locator.click: Timeout 5000ms exceeded."))).toBe("");
   });
+  it("나이스 점검 · 작업 중 안내 글 (로그인 칸 대신 나올 때)", () => {
+    for (const t of ["시스템 점검 중입니다", "서버 작업 중입니다", "서비스 이용 불가", "서비스 중단 안내", "일시 중지", "지금은 이용 시간이 아닙니다"]) expect(NIBS_DOWN.test(t)).toBe(true);
+    for (const t of ["아이디", "비밀번호", "로그인", "가맹점 매출 조회"]) expect(NIBS_DOWN.test(t)).toBe(false);
+  });
 });
+
+/* 가짜 로그인 화면 — 늦게 그려짐 (나이스 화면 파일이 느린 밤) · 점검 안내 */
+const LATE_LOGIN = (ms: number) => `<!doctype html><meta charset="utf-8"><title>NIBS</title><body><script>
+  setTimeout(() => { document.body.innerHTML = '<input type="password" id="pw">'; }, ${ms});
+</script></body>`;
+const DOWN_LOGIN = `<!doctype html><meta charset="utf-8"><title>NIBS</title><body><div>시스템 점검 중입니다. 22:00 ~ 23:00 (가맹점 1234567)</div></body>`;
 
 /* 가짜 통합거래조회 — 아이디 끝은 진짜 나이스와 같게(_body_sbx_CatIdS · _body_wfm_day_ibx_frDay · _body_btn_Search) */
 const P = "mf_tac_layout_contents_body_";
@@ -75,7 +85,7 @@ const SEARCH_HTML = `<!doctype html><meta charset="utf-8"><body style="margin:0;
 
 const CHROME = ["/opt/pw-browsers/chromium-1243/chrome-linux64/chrome", chromium.executablePath()].find((p) => p && existsSync(p));
 describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", () => {
-  async function withNibs<T>(go: (nb: Nibs, log: string[]) => Promise<T>, opts: { loginDown?: boolean } = {}) {
+  async function withNibs<T>(go: (nb: Nibs, log: string[]) => Promise<T>, opts: { loginDown?: boolean; loginHtml?: string } = {}) {
     const orig = chromium.launch.bind(chromium);
     (chromium as any).launch = (o: any = {}) => orig({ ...o, executablePath: CHROME });
     const nb = await Nibs.open();
@@ -84,6 +94,7 @@ describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", (
     await ctx.route(/nibs\.nicevan\.co\.kr/, async (route: any) => {
       const u = new URL(route.request().url());
       if (u.pathname === new URL(NIBS_LOGIN).pathname && opts.loginDown) return route.abort("connectionrefused");
+      if (u.pathname === new URL(NIBS_LOGIN).pathname && opts.loginHtml) return route.fulfill({ contentType: "text/html", body: opts.loginHtml });
       if (u.pathname === new URL(NIBS_MAIN).pathname) return route.fulfill({ contentType: "text/html", body: SEARCH_HTML });
       return route.fulfill({ body: "" });
     });
@@ -142,6 +153,44 @@ describe.skipIf(!CHROME)("가짜 나이스 — 덮개 걷기 (진짜 크롬)", (
         expect(e!.message).not.toMatch(/undefined/);
       },
       { loginDown: true },
+    );
+  }, 120_000);
+
+  it("로그인 칸이 늦게 나와도 화면 파일이 아직 오는 중이면 새로고침하지 않고 기다림 (2026-12-16 느린 밤)", async () => {
+    await withNibs(
+      async (nb, log) => {
+        nb.loginWait = { first: 1000, again: 1000, most: 15000 };
+        nb.inflight = 1; // 나이스 화면 파일 하나가 아직 오는 중
+        const e = await nb.login("tester01", "x").catch((x) => x as Error);
+        // 비밀번호 칸은 찾았고(4초 뒤) 그다음 아이디 칸이 없어 멈춤 — 새로고침은 안 함
+        expect(e!.message).toBe("로그인 칸(아이디)을 못 찾음");
+        expect(log.some((l) => /새로고침하지 않고 더 기다림/.test(l))).toBe(true);
+        expect(log.some((l) => /로그인 칸 나옴 \(\d+초\)/.test(l))).toBe(true);
+        expect(log.some((l) => /덜 열려 새로고침/.test(l))).toBe(false);
+      },
+      { loginHtml: LATE_LOGIN(4000) },
+    );
+  }, 120_000);
+
+  it("로그인 칸을 끝내 못 찾으면 나이스가 보여 준 화면을 까닭으로 — 빈 화면 · 점검 안내 (숫자 가림)", async () => {
+    await withNibs(
+      async (nb, log) => {
+        nb.loginWait = { first: 800, again: 800, most: 5000 };
+        const e = await nb.login("tester01", "x").catch((x) => x as Error);
+        expect(e!.message).toMatch(/^로그인 칸\(비밀번호\)을 못 찾음 — 빈 화면 \(요소 \d+개\) · 나이스 화면이 덜 열림$/);
+        expect(log.some((l) => /덜 열려 새로고침/.test(l))).toBe(true);
+      },
+      { loginHtml: LATE_LOGIN(60000) },
+    );
+    await withNibs(
+      async (nb, log) => {
+        nb.loginWait = { first: 800, again: 800, most: 5000 };
+        const e = await nb.login("tester01", "x").catch((x) => x as Error);
+        expect(e!.message).toMatch(/^로그인 칸\(비밀번호\)을 못 찾음 — 나이스 점검 안내 화면 'NIBS 시스템 점검 중입니다/);
+        expect(e!.message).not.toMatch(/1234567/);
+        expect(log.some((l) => /\[로그인 칸 없음\] 주소 .* 요소 \d+개/.test(l))).toBe(true);
+      },
+      { loginHtml: DOWN_LOGIN },
     );
   }, 120_000);
 });

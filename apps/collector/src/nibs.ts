@@ -34,6 +34,8 @@ const loose = (t: string) => new RegExp(`^\\s*${t.split("").filter((c) => c.trim
 const LOGIN_STOP = /로그인 ?정보|일치하지|틀렸|틀립|잘못|오류|실패|잠금|잠겼|잠김|횟수|초과|만료|변경|인증|승인|차단|등록되지/;
 /** 나이스가 로그인을 받아 주지 않음 (아이디 · 비밀번호 틀림 · 잠김 등) — 같은 비밀번호로 다시 넣지 않게 (extra.ts) */
 export class NiceLoginRefused extends Error {}
+/** 나이스가 점검 · 작업 중이라고 알리는 글 (로그인 칸 대신 나올 때) */
+export const NIBS_DOWN = /점검|작업\s*중|서비스\s*(?:이용\s*)?(?:중단|불가)|일시\s*중(?:단|지)|이용\s*시간이\s*아닙/;
 /** 2차 인증 창 (2026-11-25 ~ 나이스 로그인 2차 인증 — 알림톡 · 이메일 인증번호). LOGIN_STOP 의 '인증'보다 먼저 봄 — 거절이 아님 */
 const LOGIN_OTP = /인증\s*번호/;
 /** 2차 인증 — [인증번호 전송]을 누른 시각을 받아 메일함에서 꺼낸 번호를 돌려줌 (niceMail.ts) */
@@ -124,6 +126,10 @@ const pause = (min = 1500, max = 3000) => new Promise((r) => setTimeout(r, min +
 export class Nibs {
   private downloads: Download[] = [];
   failLogs = 0;
+  /** 아직 다 안 온 나이스 화면 파일 수 (2026-12-16 — 느린 밤엔 새로고침하지 않고 기다리려고 · 못 찾았을 때 '나이스 서버가 느림'을 가리려고) */
+  inflight = 0;
+  /** 로그인 칸 기다리기 (밀리초) — 처음 · 새로고침 뒤 · 화면 파일이 아직 오는 중일 때 가장 길게 (시험은 짧게 바꿔 씀) */
+  loginWait = { first: 20000, again: 25000, most: 150000 };
   private constructor(
     private browser: Browser,
     private ctx: BrowserContext,
@@ -145,16 +151,21 @@ export class Nibs {
     // 나이스 서버가 해외(GitHub) 접속을 가끔 끊음 (ERR_CONNECTION_CLOSED · EMPTY_RESPONSE) → 요청마다 조금 쉬고 3번까지 다시 받음
     // 다시 받기는 그 파일 · 그 요청만 (로그인을 새로 하는 것 아님). 넘겨주기(302)는 브라우저가 따라가게 그대로 돌려줌
     await ctx.route(/nibs\.nicevan\.co\.kr/, async (route) => {
-      for (let i = 0; i < 4; i++) {
-        try {
-          const res = await route.fetch({ maxRedirects: 0, timeout: 40000 });
-          if (i > 0 && n.failLogs++ < 15) say(`[다시 받음 ${i}번째] ${mask(route.request().url().replace(/[?;].*$/, "").replace(/^https:\/\/nibs\.nicevan\.co\.kr/, ""))}`);
-          return await route.fulfill({ response: res });
-        } catch {
-          await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+      n.inflight++;
+      try {
+        for (let i = 0; i < 4; i++) {
+          try {
+            const res = await route.fetch({ maxRedirects: 0, timeout: 40000 });
+            if (i > 0 && n.failLogs++ < 15) say(`[다시 받음 ${i}번째] ${mask(route.request().url().replace(/[?;].*$/, "").replace(/^https:\/\/nibs\.nicevan\.co\.kr/, ""))}`);
+            return await route.fulfill({ response: res });
+          } catch {
+            await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+          }
         }
+        await route.abort("connectionclosed").catch(() => {});
+      } finally {
+        n.inflight--;
       }
-      await route.abort("connectionclosed").catch(() => {});
     });
     const watch = (p: Page) => {
       p.on("dialog", async (d) => {
@@ -325,6 +336,42 @@ export class Nibs {
     }
   }
 
+  /** 로그인 칸(비밀번호) 기다리기 (2026-12-16 — 12 · 15 · 16일 밤 '로그인 칸을 못 찾음'):
+      예전엔 20초 뒤 새로고침 · 25초 뒤 포기 — 그런데 화면 파일 하나는 40초 × 4번까지 다시 받으므로(route) 나이스가 느린 밤엔
+      파일이 오기 전에 새로고침으로 받던 것을 버리고, 다시 짧게 기다려 늘 실패했음. 이제 파일이 아직 오는 중이면 새로고침하지 않고 가장 길게(most) 기다림 */
+  private async loginBox(ms: number): Promise<Locator | null> {
+    const start = Date.now();
+    let told = false;
+    for (;;) {
+      const el = await this.visible((f) => f.locator("input[type=password]"), 0);
+      if (el) {
+        if (told) say(`로그인 칸 나옴 (${Math.round((Date.now() - start) / 1000)}초)`);
+        return el;
+      }
+      const spent = Date.now() - start;
+      if (spent >= this.loginWait.most || (spent >= ms && this.inflight <= 0)) return null;
+      if (spent >= ms && !told) {
+        told = true;
+        say(`로그인 칸이 아직 없음 — 나이스 화면 파일 ${this.inflight}개가 아직 오는 중이라 새로고침하지 않고 더 기다림`);
+      }
+      await this.page.waitForTimeout(500);
+    }
+  }
+
+  /** 로그인 칸이 없을 때 나이스가 보여 준 화면 한 마디 (2026-12-16 — 밤 22시대 로그인 칸이 안 나와 까닭을 몰랐음)
+      점검 안내 · 빈 화면(화면 파일이 덜 옴 = 나이스 서버가 느림) · 다른 화면 글. 로그인 전 공개 화면이라 손님 · 매출 자료 없음 — 그래도 숫자 · 메일 · 아이디는 가림 */
+  private async loginSeen(id: string): Promise<string> {
+    const seen = (await this.page
+      .evaluate(`(() => ({ t: document.title || "", x: ((document.body && document.body.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 400), n: document.querySelectorAll("body *").length }))()`)
+      .catch(() => ({ t: "", x: "", n: -1 }))) as { t: string; x: string; n: number };
+    const text = hide(`${seen.t} ${seen.x}`, id);
+    const slow = this.inflight > 0 ? ` · 화면 파일 ${this.inflight}개가 아직 오는 중 (나이스 서버가 느림)` : "";
+    say(`[로그인 칸 없음] 주소 ${this.where()} · 제목 · 글 '${text.slice(0, 200) || "(없음)"}' · 요소 ${seen.n}개${slow}`);
+    if (NIBS_DOWN.test(`${seen.t} ${seen.x}`)) return `나이스 점검 안내 화면 '${text.slice(0, 80)}'${slow}`;
+    if (!seen.x) return `빈 화면 (요소 ${seen.n}개)${slow || " · 나이스 화면이 덜 열림"}`;
+    return `다른 화면 '${text.slice(0, 80)}'${slow}`;
+  }
+
   /** 지금 창 주소 (물음표 뒤 · 숫자 가림) */
   private where() {
     return this.ctx
@@ -338,7 +385,8 @@ export class Nibs {
     let res: Awaited<ReturnType<Page["goto"]>> = null;
     let why = "";
     for (let i = 0; i < 3; i++) {
-      res = await p.goto(NIBS_LOGIN, { waitUntil: "domcontentloaded", timeout: 40000 }).catch((e) => {
+      // 90초 — 파일마다 40초 × 4번까지 다시 받는데(위 route) 예전엔 화면 열기를 40초에 끊어 다시 받기가 소용없었음 (2026-12-16)
+      res = await p.goto(NIBS_LOGIN, { waitUntil: "domcontentloaded", timeout: 90000 }).catch((e) => {
         why = mask(String(e.message).split("\n")[0]).replace(/^page\.goto:\s*/, "").replace(/\s+at\s+https?:\S+$/, "").slice(0, 120);
         say(`로그인 화면 열기 실패 (${i + 1}번째): ${why}`);
         return null;
@@ -349,13 +397,13 @@ export class Nibs {
     }
     // 3번 다 못 열면 까닭 (2026-12-13 — 예전엔 '(undefined)' 로만 남아 나이스가 멈췄는지 · 막혔는지 몰랐음)
     if (!res || res.status() >= 400) throw new Error(`로그인 화면을 못 엶 — 3번 다 (${res ? `응답 ${res.status()}` : why || "응답 없음"}) · 나이스 서버 점검이나 접속 장애일 수 있음`);
-    let pwBox = await this.visible((f) => f.locator("input[type=password]"), 20000);
+    let pwBox = await this.loginBox(this.loginWait.first);
     if (!pwBox) {
       say("로그인 화면이 덜 열려 새로고침");
-      await p.goto(NIBS_LOGIN, { waitUntil: "domcontentloaded", timeout: 40000 });
-      pwBox = await this.visible((f) => f.locator("input[type=password]"), 25000);
+      await p.goto(NIBS_LOGIN, { waitUntil: "domcontentloaded", timeout: 90000 });
+      pwBox = await this.loginBox(this.loginWait.again);
     }
-    if (!pwBox) throw new Error("로그인 칸(비밀번호)을 못 찾음");
+    if (!pwBox) throw new Error(`로그인 칸(비밀번호)을 못 찾음 — ${await this.loginSeen(id)}`);
     // 아이디 칸 = 비밀번호 칸 앞의 보이는 글 칸
     const idBox = await this.visible((f) => f.locator("input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=radio])"));
     if (!idBox) throw new Error("로그인 칸(아이디)을 못 찾음");
