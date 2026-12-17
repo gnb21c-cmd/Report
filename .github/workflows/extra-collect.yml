@@ -99,6 +99,9 @@ jobs:
           # 작업 브랜치에 올린 시험은 확인만 · 화면 구조 기록
           COLLECT_DRY: ${{ (github.event_name == 'push' || inputs.dry) && '1' || '' }}
           NICE_PROBE: ${{ (github.event_name == 'push' || inputs.probe) && '1' || '' }}
+          # 시험 가지(feature/nice-collect)에 올리면: 브라우저가 직접 받고(가로채기 없이) 로그인 칸이 열리는지만 봄 (2026-12-17 'EVFW-AD')
+          NICE_NATIVE: ${{ github.ref_name == 'feature/nice-collect' && '1' || '' }}
+          NICE_PAGE_ONLY: ${{ github.ref_name == 'feature/nice-collect' && '1' || '' }}
           NICE_ID: ${{ secrets.NICE_ID }}
           NICE_PW: ${{ secrets.NICE_PW }}
           # 2차 인증번호가 오는 메일함 (다우 tax — 읽기 전용, 읽음 표시를 바꾸지 않음)

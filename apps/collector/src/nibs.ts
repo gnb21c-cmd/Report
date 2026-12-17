@@ -150,7 +150,8 @@ export class Nibs {
     const n = new Nibs(browser, ctx, page);
     // 나이스 서버가 해외(GitHub) 접속을 가끔 끊음 (ERR_CONNECTION_CLOSED · EMPTY_RESPONSE) → 요청마다 조금 쉬고 3번까지 다시 받음
     // 다시 받기는 그 파일 · 그 요청만 (로그인을 새로 하는 것 아님). 넘겨주기(302)는 브라우저가 따라가게 그대로 돌려줌
-    await ctx.route(/nibs\.nicevan\.co\.kr/, async (route) => {
+    // NICE_NATIVE=1 이면 가로채지 않고 브라우저가 직접 받음 (2026-12-17 시험 — 로그인 화면에 'EVFW-AD' 알림이 거듭 뜨며 화면이 비는 것이 이 가로채기 때문인지)
+    if (process.env.NICE_NATIVE !== "1") await ctx.route(/nibs\.nicevan\.co\.kr/, async (route) => {
       n.inflight++;
       try {
         for (let i = 0; i < 4; i++) {
@@ -404,6 +405,8 @@ export class Nibs {
       pwBox = await this.loginBox(this.loginWait.again);
     }
     if (!pwBox) throw new Error(`로그인 칸(비밀번호)을 못 찾음 — ${await this.loginSeen(id)}`);
+    // NICE_PAGE_ONLY=1 — 로그인 칸이 열리는지만 보고 멈춤 (아이디 · 비밀번호를 넣지 않음 — 2026-12-17 시험)
+    if (process.env.NICE_PAGE_ONLY === "1") throw new Error(`시험: 로그인 칸까지 열림 (${this.where()}) — 아이디 · 비밀번호는 넣지 않고 멈춤`);
     // 아이디 칸 = 비밀번호 칸 앞의 보이는 글 칸
     const idBox = await this.visible((f) => f.locator("input:not([type=password]):not([type=hidden]):not([type=checkbox]):not([type=radio])"));
     if (!idBox) throw new Error("로그인 칸(아이디)을 못 찾음");
