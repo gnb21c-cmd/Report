@@ -8,7 +8,7 @@ import { CalendarStrip } from "./ui/CalendarStrip";
 import { Home, type View } from "./screens/Home";
 import { SectorDetail } from "./screens/SectorDetail";
 import { MonthDetail, YearDetail } from "./screens/CumDetail";
-import { KidsBarsDetail, NaverDetail } from "./screens/KidsDetail";
+import { KidsBarsDetail, KidsPeopleDetail, NaverDetail } from "./screens/KidsDetail";
 import { LogScreen } from "./screens/LogScreen";
 import { InstallBanner } from "./ui/InstallBanner";
 import { CashDetail } from "./screens/CashDetail";
@@ -123,7 +123,8 @@ export function App() {
   const lv = lives.get(date);
   const stage = dayStage(date, today);
   // 첫 화면 키즈 칸 (그룹웨어와 같게 — 2026-12-01 사장님): 오늘은 통합데스크 1분 현황으로 입장 전 예약까지 '예정 총 이용자수'
-  const band = kidsBand(board, date, stage === "live", stage === "live" ? deskPending(d.deskNaver, today, board.day(date).naver, new Date(now)) : null);
+  const pending = stage === "live" ? deskPending(d.deskNaver, today, board.day(date).naver, new Date(now)) : null;
+  const band = kidsBand(board, date, stage === "live", pending);
   // 오늘은 마감 전 · 어제가 아직 확정 전(아침 10시 전)이면 '확정 전' — 둘 다 비교(▲▼)를 숨김
   const liveState: LiveState | null =
     stage === "live" || date > closed
@@ -148,7 +149,9 @@ export function App() {
   // 누계 상세는 마감 전인 오늘을 빼고 어제까지 확정분으로
   else if (view.name === "month") body = <MonthDetail board={board} {...nav} date={liveState?.today ? addDays(date, -1) : date} />;
   else if (view.name === "year") body = <YearDetail board={board} {...nav} date={liveState?.today ? addDays(date, -1) : date} />;
-  else if (view.name === "naver") body = <NaverDetail board={board} {...nav} />;
+  else if (view.name === "naver") body = <NaverDetail board={board} {...nav} onPeople={() => open({ name: "kidsPeople" })} />;
+  // 키즈 입장객 비교 (2026-12-17 사장님) — 오늘 마감 전이면 일일은 지금까지 · 월간 · 누적은 어제까지
+  else if (view.name === "kidsPeople") body = <KidsPeopleDetail board={board} {...nav} live={stage === "live"} pending={pending} />;
   else if (view.name === "revisitStudy") body = <RevisitStudyScreen board={board} revisitOk={d.deskOk} onBack={back} />;
   else if (view.name === "kids") body = <KidsBarsDetail board={board} k={view.key} {...nav} />;
   else if (view.name === "visitors") body = <VisitorsDetail board={board} {...nav} />;

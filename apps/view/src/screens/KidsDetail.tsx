@@ -6,10 +6,15 @@
      작년 같은 기간 대비 증감 수 · 증감률 (분석 글 · 고치기 칸 없음 — 네이버는 A 에서 넣음)
    현장 판매 수 · 이벤트 무료입장: 1일 ~ 말일 막대 (작년 = 회색, 올해 = 빨강)
    네이버 판매 수 맨 위 재방문 간격 (2026-10-19 사장님): 통합데스크 일수 모음 — 지난 30일 한 줄 + 과거 · 이벤트 반반 많은 순 10개
+   키즈 입장객 비교 (2026-12-17 사장님): 첫 화면 키즈 칸 '작년 같은 날'을 누르면 — 작년 · 올해 입장객 총 수(네이버 + 현장 + 이벤트,
+     2026-03 까지 교환권 방식은 교환권 총 수량)를 일일 · 월간 · 누적으로 (packages/core/src/kidsCompare.ts)
+     네이버 판매 수 화면은 네이버끼리만 견줌 → 맨 위에서 이 화면으로
    ============================================================ */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  addDays,
   changePct,
+  kidsCompare,
   count,
   monthDaily,
   monthStart,
@@ -31,6 +36,8 @@ import {
   type Board,
   type DeskRevisit,
   type Metrics,
+  type PeopleRow,
+  type PeopleSum,
   type RevisitKind,
   type RevisitPeriod,
   type RevisitStats,
@@ -39,7 +46,7 @@ import {
 import { BarChart } from "../charts/BarChart";
 import { ChartCard, Legend } from "../charts/common";
 import { LineChart, type Line } from "../charts/LineChart";
-import { DetailHeader, md, Stat, type Nav } from "./parts";
+import { DetailHeader, md, Seg, Stat, type Nav } from "./parts";
 import { deskRevisitNow } from "../data/firebase";
 
 const LY = "var(--ly)";
@@ -237,8 +244,8 @@ function RevisitCol({ title, range, end, top, all, stats, share, empty, cur }: {
 const slotTick = (i: number) => (i % 4 === 0 ? `${10 + i / 2}시` : null);
 const slotTip = (i: number) => `${NAVER_SLOTS[i]} ~ ${NAVER_SLOTS[i + 1] || "20:00"}`;
 
-export function NaverDetail(props: { board: Board } & Nav) {
-  const { board, date } = props;
+export function NaverDetail(props: { board: Board; onPeople?: () => void } & Nav) {
+  const { board, date, onPeople } = props;
   // 작년 = 364일 전 (같은 주 · 같은 요일)
   const ly = lyOf(date);
   const day = board.day(date);
@@ -271,6 +278,8 @@ export function NaverDetail(props: { board: Board } & Nav) {
         {!day.naverInput && (
           <div className="banner">{day.has.kids ? `${shortLabel(date)} 네이버 표가 아직 입력되지 않아 키즈 POS(입장 발행 − 현장)로 추정한 값입니다.` : `${shortLabel(date)} 네이버 표가 아직 입력되지 않았습니다.`}</div>
         )}
+        {/* 이 화면은 네이버끼리만 견줌 — 현장 판매까지 모든 입장객은 입장객 비교 화면 (2026-12-17 사장님) */}
+        {onPeople && <PeopleLink onClick={onPeople} />}
         <div className="stats three">
           <Stat label="마감일 총판매수량" value={count(day.naver, "장")} note={has(lyDay) ? `작년 같은 날 ${count(lyDay.naver, "장")}` : undefined} />
           <Stat label="신규방문자 수" value={day.newKnown ? count(day.newVisitors, "명") : "—"} note={day.naverInput && !day.newKnown ? "지난 자료라 알 수 없음" : "방문 완료 1회째"} />
@@ -331,7 +340,7 @@ export function NaverDetail(props: { board: Board } & Nav) {
 
         <CompareCard
           unit="장"
-          title="작년 같은 기간과 비교 (이용자 수)"
+          title="작년 같은 기간과 비교 (네이버 판매만)"
           rows={[
             { label: `마감일 (${md(date)})`, now: day, before: lyDay, pick: (m) => m.naver, has },
             { label: "이달 누계", now: month, before: lyMonth, pick: (m) => m.naver, has },
@@ -392,6 +401,168 @@ export function KidsBarsDetail(props: { board: Board; k: "walkIn" | "eventFree" 
             { label: "이달 누계", now: month, before: lyMonth, pick, has },
           ]}
         />
+      </main>
+    </>
+  );
+}
+
+/** 네이버 판매 수 화면 맨 위 — 현장 판매까지 모든 입장객을 작년과 견주는 화면으로 */
+function PeopleLink({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="card tap people-link" onClick={onClick}>
+      <span>
+        <b>이 화면은 네이버 판매끼리만 견줘요</b>
+        <span className="sub">현장 판매까지 모든 입장객을 작년과 견주려면</span>
+      </span>
+      <span className="people-link-go">입장객 비교 ›</span>
+    </button>
+  );
+}
+
+const WD = "일월화수목금토";
+const mdw = (d: string) => `${md(d)}(${WD[new Date(`${d}T00:00:00Z`).getUTCDay()]})`;
+type Per = "day" | "month" | "year";
+
+/** 증감 두 줄 — '작년 41명' / '+5명 ▲12.2%' (견줄 자료가 없으면 까닭) */
+function lyNote(row: PeopleRow, live: boolean) {
+  if (!row.ok) return <span className="people-d">작년 자료가 모자라 견주지 않음</span>;
+  const d = row.now.people - row.ly.people;
+  const p = changePct(row.now.people, row.ly.people);
+  return (
+    <>
+      <span className="people-d">작년 {count(row.ly.people, "명")}</span>
+      {live ? (
+        <span className="people-d muted">마감 뒤 견줌</span>
+      ) : (
+        <span className={`people-d ${d > 0 ? "up-text" : d < 0 ? "down-text" : ""}`}>
+          {d > 0 ? "+" : ""}
+          {count(d, "명")} {p == null ? "" : `${p > 0 ? "▲" : p < 0 ? "▼" : "–"} ${Math.abs(p).toFixed(1)}%`}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** 무엇을 더했나 — 네이버 · 현장 · 이벤트 (교환권 시절은 교환권 총 수량) */
+function PartsTable({ now, ly, ok, live }: { now: PeopleSum; ly: PeopleSum; ok: boolean; live: boolean }) {
+  const rows: [string, (s: PeopleSum) => number][] = [
+    ["네이버", (s) => s.naver],
+    ["현장 판매", (s) => s.walkIn],
+    ["이벤트 무료", (s) => s.eventFree],
+  ];
+  const diff = (a: number, b: number) => (ok && !live ? `${a - b > 0 ? "+" : ""}${count(a - b)}` : "—");
+  return (
+    <table className="people-parts">
+      <thead>
+        <tr>
+          <th />
+          <th className="num">올해</th>
+          <th className="num">작년</th>
+          <th className="num">증감</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, pick]) => (
+          <tr key={label}>
+            <td>{label}</td>
+            <td className="num">{count(pick(now))}</td>
+            <td className="num">{ly.days ? count(pick(ly)) : "—"}</td>
+            <td className="num">{ly.days ? diff(pick(now), pick(ly)) : "—"}</td>
+          </tr>
+        ))}
+        <tr className="sum">
+          <td>입장객 총 수</td>
+          <td className="num">{count(now.people, "명")}</td>
+          <td className="num">{ly.days ? count(ly.people, "명") : "—"}</td>
+          <td className={`num ${ok && !live ? (now.people > ly.people ? "up-text" : now.people < ly.people ? "down-text" : "") : ""}`}>{ly.days ? diff(now.people, ly.people) : "—"}</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** 키즈 입장객 비교 (2026-12-17 사장님) — 첫 화면 키즈 칸 '작년 같은 날'을 누르면
+    작년 · 올해 입장객 총 수를 같은 잣대로: 일일(364일 전) · 월간(작년 같은 달 같은 날짜까지) · 누적(1월 1일부터)
+    live = 오늘 마감 전 → 일일은 지금까지 · 월간 · 누적 · 그래프는 어제까지, pending = 입장 전 오늘 네이버 예약 (모르면 null) */
+export function KidsPeopleDetail(props: { board: Board; live?: boolean; pending?: number | null } & Nav) {
+  const { board, date, live = false, pending = null } = props;
+  const k = useMemo(() => kidsCompare(board, date, live ? { cumTo: addDays(date, -1) } : {}), [board, date, live]);
+  const [per, setPer] = useState<Per>("day");
+  const to = k.cumTo;
+  const m = Number(date.slice(5, 7));
+  const lyY = String(Number(date.slice(0, 4)) - 1);
+  const months = Array.from({ length: 12 }, (_, i) => `${i + 1}`);
+  const lines = (cur: (number | null)[], last: (number | null)[]): Line[] => [
+    { label: `작년 (${lyY})`, color: LY, values: last, weight: 2 },
+    { label: "올해", color: CUR, values: cur, weight: 3 },
+  ];
+  const monthEmpty = k.month.now.from > k.month.now.to;
+  const yearEmpty = k.year.now.from > k.year.now.to;
+  const part = per === "day" ? k.day : per === "month" ? k.month : k.year;
+  const partLive = live && per === "day";
+  const span = (s: PeopleSum) => (s.from === s.to ? mdw(s.from) : `${md(s.from)} ~ ${md(s.to)}`);
+  // 올해 기간에 교환권 시절(2026-03 까지)이 섞였는지 — 누적 1 ~ 3월
+  const curVoucher = part.now.voucher;
+  return (
+    <>
+      <DetailHeader title="키즈 입장객 비교" {...props} />
+      <main className="content">
+        {live && (
+          <div className="banner">
+            오늘은 마감 전 — 일일은 지금까지 입장한 수{pending != null ? ` (입장 전 오늘 예약 ${count(pending, "명")}까지 더하면 예정 ${count(k.day.now.people + pending, "명")})` : ""} · 월간 · 누적은 어제({md(to)})까지
+          </div>
+        )}
+        <p className="note people-rule">
+          입장객 총 수 = 네이버 + 현장 판매 + 이벤트 무료입장 · 2026년 3월까지(교환권 방식)는 교환권 총 수량 = 네이버 교환권 + 현장 구매 교환권
+        </p>
+        <div className="stats three people-stats">
+          <Stat label={<>일일 · {mdw(date)}</>} value={k.day.now.days ? count(k.day.now.people, "명") : "—"} note={lyNote(k.day, live)} />
+          <Stat label={<>월간 · {monthEmpty ? `${m}월` : span(k.month.now)}</>} value={monthEmpty ? "—" : count(k.month.now.people, "명")} note={monthEmpty ? "어제까지 자료가 아직 없음" : lyNote(k.month, false)} />
+          <Stat label={<>누적 · {yearEmpty ? `${date.slice(0, 4)}년` : span(k.year.now)}</>} value={yearEmpty ? "—" : count(k.year.now.people, "명")} note={yearEmpty ? "어제까지 자료가 아직 없음" : lyNote(k.year, false)} />
+        </div>
+        <section className="card">
+          <div className="card-head">
+            <h2>무엇을 더했나</h2>
+            <Seg<Per> value={per} options={[["day", "일일"], ["month", "월간"], ["year", "누적"]]} onChange={setPer} />
+          </div>
+          <p className="sub">
+            올해 {part.now.from > part.now.to ? "—" : span(part.now)} · 작년 {part.ly.from > part.ly.to ? "—" : span(part.ly)}
+            {per === "month" && k.month.lyFullOk ? ` · 작년 ${Number(k.month.lyFull.from.slice(5, 7))}월 전체 ${count(k.month.lyFull.people, "명")}` : ""}
+          </p>
+          <PartsTable now={part.now} ly={part.ly} ok={part.ok} live={partLive} />
+          {part.ly.voucher > 0 && (
+            <p className="note">
+              {part.ly.voucher < part.ly.naver + part.ly.walkIn ? "작년 중 3월까지는" : "작년은"} 교환권 방식 — 네이버 = 네이버 교환권 · 현장 판매 = 현장 구매 교환권 (교환권 총 수량 {count(part.ly.voucher, "장")})
+            </p>
+          )}
+          {curVoucher > 0 && <p className="note">올해 1 ~ 3월(교환권 방식) {count(curVoucher, "장")}은 교환권 총 수량</p>}
+          {!part.ok && part.ly.days > 0 && <p className="note">작년 같은 기간 자료가 {count(part.ly.days, "일")}치뿐이라 증감은 보이지 않음</p>}
+        </section>
+        <ChartCard
+          title={`날마다 입장객 · ${m}월`}
+          sub={`회색 = 작년 같은 요일 (364일 전) · 빨강 = 올해${live ? " (오늘은 지금까지)" : " 마감일까지"}`}
+          legend={<Legend items={lines(k.daily.cur, k.daily.ly).map((s) => ({ label: s.label, color: s.color }))} />}
+          table={<ValTable xs={k.daily.days.map((d) => `${d}일`)} series={lines(k.daily.cur, k.daily.ly)} unit="명" />}
+        >
+          <LineChart xs={k.daily.days.map(String)} series={lines(k.daily.cur, k.daily.ly)} xTick={(i) => (i === 0 || (i + 1) % 5 === 0 ? `${i + 1}일` : null)} tipTitle={(i) => `${m}월 ${i + 1}일`} fmt={(v) => count(v, "명")} axisFmt={n} selected={Number(date.slice(8)) - 1} label="날마다 키즈 입장객" />
+        </ChartCard>
+        <ChartCard
+          title="달마다 입장객"
+          sub={`회색 = 작년 · 빨강 = 올해 — 이번 달은 둘 다 ${Number(to.slice(8, 10))}일까지 (반 달과 한 달 전체를 견주지 않게)`}
+          legend={<Legend items={lines(k.monthly.cur, k.monthly.ly).map((s) => ({ label: s.label, color: s.color }))} />}
+          table={<ValTable xs={months.map((x) => `${x}월`)} series={lines(k.monthly.cur, k.monthly.ly)} unit="명" />}
+        >
+          <LineChart xs={months} series={lines(k.monthly.cur, k.monthly.ly)} xTick={(i) => ((i % 2 === 0 && i !== 10) || i === 11 ? `${i + 1}월` : null)} tipTitle={(i) => `${i + 1}월`} fmt={(v) => count(v, "명")} axisFmt={n} selected={m - 1} label="달마다 키즈 입장객" />
+        </ChartCard>
+        <ChartCard
+          title="한 해 쌓은 입장객"
+          sub={`1월부터 달마다 쌓은 수 · 회색 = 작년 · 빨강 = 올해 ${md(to)}까지 — 이번 달 칸은 작년도 같은 날짜까지`}
+          legend={<Legend items={lines(k.cumulative.cur, k.cumulative.ly).map((s) => ({ label: s.label, color: s.color }))} />}
+          table={<ValTable xs={months.map((x) => `${x}월`)} series={lines(k.cumulative.cur, k.cumulative.ly)} unit="명" />}
+        >
+          <LineChart xs={months} series={lines(k.cumulative.cur, k.cumulative.ly)} xTick={(i) => ((i % 2 === 0 && i !== 10) || i === 11 ? `${i + 1}월` : null)} tipTitle={(i) => `${i + 1}월까지`} fmt={(v) => count(v, "명")} axisFmt={n} selected={m - 1} label="한 해 쌓은 키즈 입장객" />
+        </ChartCard>
+        <p className="note center-note">일일은 364일 전(같은 요일) · 월간은 작년 같은 달 같은 날짜까지 · 누적은 작년 같은 기간(364일 전)과 견줌 · 작년 자료가 80%에 못 미치면 견주지 않음</p>
       </main>
     </>
   );

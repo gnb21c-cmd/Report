@@ -5,6 +5,7 @@
       위치는 마감 전 · 후 모든 날 같게. 글자는 칸에 맞춰(줄 바꿈 · 잘림 없이) 가능한 크게
    ③ 당월 매출 합계 · 전년 동기간 매출 합계 / OO년 총 매출 합계 (→ 누계 상세, 해는 마감일 따라)
    ④ 키즈 칸 (2026-12-01 사장님 — 그룹웨어와 같게): 띠 '아스타나키즈 (예정) 총 이용자수' + 네이버 판매 · 신규예약 · 현장 판매 · 작년 같은 날 (→ 각 상세)
+      작년 같은 날 → 키즈 입장객 비교 (2026-12-17 사장님 — 작년 · 올해 총 수끼리 일일 · 월간 · 누적, 교환권 시절은 교환권 총 수량)
       오늘(마감 전)만 첫 칸이 '오늘 현재 팔린 수량 (업데이트 시간기준)' → 누르면 키즈 실시간 (2026-10-16 — 키즈 POS 통합데스크의 지금 현황: 네이버 · 열쇠 · 입장료)
       지난 날(마감된 실적)은 '입장권 판매 총 수량' 숫자만 — 누를 수 없고 아래 글 없음 (근무자 오해 막음, 2026-10-25 사장님)
    ⑤ 카페 소비 인원 · 1인 평균소비 · 재방문 분석 세 칸 (설문조사 칸 자리, 2026-11-14 사장님) (소비 인원 → 상세) — 이름은 2026-10-13 사장님 지시 (예전 '카페아스타나 방문인원')
@@ -32,6 +33,7 @@ export type View =
   | { name: "visitors" }
   | { name: "settings" }
   | { name: "kidsLive" }
+  | { name: "kidsPeople" }
   | { name: "revisitStudy" };
 export type Open = (v: View) => void;
 
@@ -491,17 +493,18 @@ function KidsBandRow({ b, open, okLine }: { b: KidsBand; open: Open; okLine: str
           <div className="stat-value">{n(b.walkIn)}장</div>
           <span className="note" />
         </button>
-        <div className="stat">
+        {/* 작년 같은 날 → 키즈 입장객 비교 (작년 · 올해 총 수끼리 — 2026-12-17 사장님) */}
+        <button className="stat tap" onClick={() => open({ name: "kidsPeople" })} title="작년 · 올해 입장객 총 수 비교 (일일 · 월간 · 누적)">
           <div className="stat-label">
             <span>
               작년 같은 날
               <br />
-              <small className="kb-ly-d">({lyD})</small>
+              <small className="kb-ly-d">({lyD}) ›</small>
             </span>
           </div>
           <div className="stat-value kb-ly">{b.ly.people == null ? "—" : `${n(b.ly.people)}명`}</div>
           <span className="note">{b.ly.monthPeople == null ? "" : `${Number(b.ly.month.slice(5, 7))}월 합계 ${n(b.ly.monthPeople)}명`}</span>
-        </div>
+        </button>
       </div>
     </div>
   );

@@ -2394,3 +2394,38 @@ button.quad-box {
 .stat-value.kb-ly {
   opacity: 0.8;
 }
+
+/* ---------- 키즈 입장객 비교 (2026-12-17 사장님 · KidsDetail.tsx KidsPeopleDetail) — 작년 · 올해 총 수끼리 ---------- */
+.people-rule {
+  margin: 0;
+}
+.people-stats .stat .note {
+  display: grid;
+  justify-items: end;
+  white-space: normal;
+  line-height: 1.35;
+}
+.people-d {
+  white-space: nowrap;
+}
+.people-parts td:first-child {
+  white-space: normal;
+}
+/* 네이버 판매 수 화면 맨 위 — 입장객 비교로 가는 단추 */
+button.card.people-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+}
+.people-link > span:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.people-link-go {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--cur);
+}
