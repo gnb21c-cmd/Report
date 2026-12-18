@@ -24,12 +24,18 @@ export const say = (...xs: unknown[]) => console.log(...xs);
     칸마다 90초씩 헛기다리고 다시 로그인했음) */
 export const EXCEL_BLOCKED = /엑셀\s*다운로드를?\s*(?:잠시\s*)?제한/;
 export class OkposExcelBlocked extends Error {
-  /** why = 화면 표로도 못 읽은 까닭 */
-  constructor(why = "") {
-    super(`OK포스가 엑셀 다운로드를 잠시 막아 둠 (OK포스 서버 작업 안내 창)${why ? ` · 화면 표로도 못 읽음 — ${why}` : ""} — 풀리면 다음 차례부터 저절로 받음`);
+  /** why = 화면 표로도 못 읽은 까닭 · nofile = 안내 창 없이 엑셀 파일만 안 옴 (2026-12-17 17:30 ~ — 카페 · 키즈 모두 '다운로드 기다림 시간 초과') */
+  constructor(why = "", nofile = false) {
+    super(
+      `${nofile ? `OK포스 엑셀 파일이 ${EXCEL_WAIT_MS / 1000}초 안에 안 옴 (안내 창 없음)` : "OK포스가 엑셀 다운로드를 잠시 막아 둠 (OK포스 서버 작업 안내 창)"}${why ? ` · 화면 표로도 못 읽음 — ${why}` : ""} — 풀리면 다음 차례부터 저절로 받음`,
+    );
     this.name = "OkposExcelBlocked";
   }
 }
+/** 엑셀 파일을 기다리는 시간 — 넘으면 안내 창이 없어도 조회한 화면 표를 읽음 (2026-12-18, 예전 90초 헛기다림 뒤 실패) */
+export let EXCEL_WAIT_MS = 45_000;
+/** 시험용 — 기다리는 시간 바꾸기 */
+export const setExcelWait = (ms: number) => void (EXCEL_WAIT_MS = ms);
 
 /** 화면 표에서 꼭 있어야 하는 칸 (receipt.ts parseReceiptSheet 와 같은 이름) */
 const GRID_NEED: [string, string[]][] = [
@@ -175,8 +181,19 @@ export class Okpos {
       say(`[알림창] ${mask(d.message())}`);
       await d.accept().catch(() => {});
     });
-    // 공지 팝업 창은 바로 닫음
-    page.on("popup", (p) => void p.close().catch(() => {}));
+    // 공지 팝업 창은 바로 닫음 — 닫기 전에 주소(물음표 앞 · 숫자 가림)만 기록 (엑셀 받기가 새 창으로 바뀌었는지 보려고, 2026-12-18)
+    page.on("popup", (p) => {
+      // 새 창은 처음에 빈 주소 — 주소가 잡힐 때까지 3초만 기다렸다가 적고 닫음
+      void p
+        .waitForURL((u) => u.href !== "about:blank", { timeout: 3000, waitUntil: "commit" })
+        .catch(() => {})
+        .then(() => {
+          const u = p.url();
+          say(`[새 창] ${mask((u && u !== "about:blank" ? u : "").split("?")[0] || "(빈 주소)")} — 닫음`);
+          return p.close();
+        })
+        .catch(() => {});
+    });
     return new Okpos(browser, page);
   }
 
@@ -274,7 +291,7 @@ export class Okpos {
     const rows = Number(await mf.evaluate("mySheet1.RowCount()"));
     if (!done && !(rows > 0)) throw new Error("조회가 60초 안에 안 끝남");
     if (opts.allowEmpty && done && rows === 0) return { buf: new Uint8Array(), rows: 0, name: "" };
-    const dl = this.page.waitForEvent("download", { timeout: 90000 });
+    const dl = this.page.waitForEvent("download", { timeout: EXCEL_WAIT_MS });
     dl.catch(() => {}); // 막힘 안내가 먼저 오면 이 기다림은 버림
     // 엑셀을 눌렀는데 '서버 작업으로 엑셀 다운로드를 잠시 제한' 창이 뜨면 90초를 기다리지 않고 바로 멈춤
     let onDialog: ((d: Dialog) => void) | undefined;
@@ -290,18 +307,21 @@ export class Okpos {
       await mf.evaluate(`doAction("excel", 1)`);
       d = await Promise.race([dl, blocked]);
     } catch (e) {
-      if (!isExcelBlocked(e)) throw e;
+      // 안내 창 없이 파일만 안 와도(다운로드 기다림 시간 초과) 같은 길로 — 2026-12-17 17:30 부터 카페 · 키즈 모두 이렇게 실패 (2026-12-18)
+      const nofile = !isExcelBlocked(e) && (e as Error | undefined)?.name === "TimeoutError";
+      if (!isExcelBlocked(e) && !nofile) throw e;
+      if (nofile) say(`  엑셀 파일이 ${EXCEL_WAIT_MS / 1000}초 안에 안 옴 (안내 창 없음) — 조회한 화면 표를 읽어 봄`);
       // 엑셀 대신 화면 표 — 사람이 보는 것과 같은 줄 · 합계 (사장님 2026-12-15)
       let g: GridRead | null = null;
       try {
         g = await this.readGrid(mf);
         const t = gridTable(g, date);
         if (t.lines === 0) {
-          say(`  엑셀이 막혀 화면 표로 읽음 — 영수증 없음 (합계 0)`);
+          say(`  ${nofile ? "엑셀 파일이 안 와" : "엑셀이 막혀"} 화면 표로 읽음 — 영수증 없음 (합계 0)`);
           if (opts.allowEmpty) return { buf: new Uint8Array(), rows: 0, name: "", screen: true };
           throw new Error("화면 표에 영수증이 없음");
         }
-        say(`  엑셀이 막혀 화면 표로 읽음 — 줄 ${t.lines}개 · 합계 줄과 일치 (${gridInfo(g)})`);
+        say(`  ${nofile ? "엑셀 파일이 안 와" : "엑셀이 막혀"} 화면 표로 읽음 — 줄 ${t.lines}개 · 합계 줄과 일치 (${gridInfo(g)})`);
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(t.table), "화면");
         return { buf: new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer), rows: t.lines, name: "화면 표", screen: true };
@@ -311,7 +331,7 @@ export class Okpos {
         say(`  화면 표로 못 읽음 — ${mask(why).replace(/ — 다 안 읽혔을 수 있어 안 씀$/, "")}`);
         if (g) say(`  읽은 표 (값 없이): ${gridInfo(g)}`);
         say(`  화면 표 모양 (값 없이): ${await this.sheetShape(mf)}`);
-        throw new OkposExcelBlocked(mask(why));
+        throw new OkposExcelBlocked(mask(why), nofile);
       }
     } finally {
       if (onDialog) this.page.off("dialog", onDialog);

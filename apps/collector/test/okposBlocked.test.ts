@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { chromium, type Frame } from "playwright";
 import { parseReceiptSheet } from "@report/core";
-import { EXCEL_BLOCKED, gridTable, isExcelBlocked, Okpos, OkposExcelBlocked, readRows } from "../src/okpos";
+import { EXCEL_BLOCKED, EXCEL_WAIT_MS, gridTable, isExcelBlocked, Okpos, OkposExcelBlocked, readRows, setExcelWait } from "../src/okpos";
 
 const MSG = "서버 작업으로 인해 엑셀 다운로드를 잠시 제한하고 있습니다. 작업 완료 후 정상적으로 열릴 예정이니 양해 부탁드립니다. 불편을 드려 죄송합니다.";
 const DAY = "2026-12-15";
@@ -147,6 +147,8 @@ const PAGE = `<!doctype html><meta charset="utf-8"><body>
     if (mode === "blocked") setTimeout(() => alert(${JSON.stringify(MSG)}), 200);
     else if (mode === "blocked-now") alert(${JSON.stringify(MSG)});
     else if (mode === "other") { alert("조회 조건을 확인했습니다."); setTimeout(file, 300); }
+    else if (mode === "nofile") {} // 2026-12-17 17:30 ~ — 안내 창 없이 파일만 안 옴
+    else if (mode === "popup") window.open("/sale/excelDown.jsp?shop=1234567", "_blank"); // 새 창만 뜨고 파일은 안 옴
     else setTimeout(file, 300);
   }
 </script>`;
@@ -284,6 +286,59 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
         noValues(log);
       });
     }, 30_000);
+
+  /* 안내 창 없이 엑셀 파일만 안 올 때 (2026-12-17 17:30 ~ 12-18 — 카페 · 키즈 모두 '다운로드 기다림 시간 초과'로 마감 전 · 밤 마감 실패)
+     → 기다리는 시간이 지나면 같은 화면 표 길로 (합계 줄과 딱 맞을 때만). 시험은 기다림을 1.5초로 */
+  const quick = async (go: () => Promise<void>) => {
+    const was = EXCEL_WAIT_MS;
+    setExcelWait(1500);
+    try {
+      await go();
+    } finally {
+      setExcelWait(was);
+    }
+  };
+  it("안내 창 없이 파일만 안 와도 기다리는 시간 뒤 화면 표로 읽음 — 합계 줄과 일치", async () => {
+    await quick(() =>
+      withOkpos("mode=nofile&sum=in&junk=1", async (ok, mf, log) => {
+        const t0 = Date.now();
+        const d = await ok.download(mf, DAY, { allowEmpty: true });
+        expect(Date.now() - t0).toBeLessThan(10_000);
+        expect(d.screen).toBe(true);
+        expect(d.rows).toBe(5);
+        const sheet = parseReceiptSheet(readRows(d.buf));
+        expect(sheet.lines).toHaveLength(5);
+        expect(sheet.sheetNet).toBe(27000);
+        expect(log.some((l) => /엑셀 파일이 1\.5초 안에 안 옴 \(안내 창 없음\) — 조회한 화면 표를 읽어 봄/.test(l))).toBe(true);
+        expect(log.some((l) => /엑셀 파일이 안 와 화면 표로 읽음 — 줄 5개 · 합계 줄과 일치/.test(l))).toBe(true);
+        noValues(log);
+      }),
+    );
+  }, 30_000);
+  it("파일이 안 오고 화면 표 합계도 안 맞으면 쓰지 않음 — 까닭에 '파일이 안 옴' · 다시 로그인하지 않게 막힘으로", async () => {
+    await quick(() =>
+      withOkpos("mode=nofile&sum=bad", async (ok, mf) => {
+        const e = await ok.download(mf, DAY).then(
+          () => null,
+          (x) => x,
+        );
+        expect(isExcelBlocked(e)).toBe(true);
+        expect(String(e.message)).toMatch(/엑셀 파일이 1\.5초 안에 안 옴 \(안내 창 없음\) · 화면 표로도 못 읽음 — .*합계 줄과 다름/);
+      }),
+    );
+  }, 30_000);
+  it("엑셀이 새 창으로 열리면 주소(숫자 가림)를 기록하고 닫음 · 파일이 안 오면 화면 표로", async () => {
+    await quick(() =>
+      withOkpos("mode=popup&sum=in", async (ok, mf, log) => {
+        const d = await ok.download(mf, DAY);
+        expect(d.screen).toBe(true);
+        expect(d.rows).toBe(5);
+        const line = log.find((l) => l.startsWith("[새 창]")) || "";
+        expect(line).toMatch(/excelDown\.jsp — 닫음/);
+        expect(line).not.toContain("1234567");
+      }),
+    );
+  }, 30_000);
 
   it("막힘이 아니면 예전처럼 파일을 받음 (다른 알림 창이 먼저 떠도)", async () => {
     for (const mode of ["ok", "other"]) {
