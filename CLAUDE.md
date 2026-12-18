@@ -2,6 +2,7 @@
 
 - **서브에이전트(Agent 도구)를 절대 사용하지 않는다.** 분석·작성·검증은 모두 직접 수행한다. (사용자 지시)
 - 아스타나(`gnb21c-cmd/astana`)와는 **별도 운용**한다. POS 읽기 코드(`apps/pos-sync`)·점검 결과(`docs/POS_SYNC.md`)·보고 계산(`packages/domain/src/report.ts`)은 가져다 쓰되, 서로 의존하지 않는다.
+- **매출 수집을 고치는 일은 '알파비젼 통합' 세션만 한다** (사장님 2026-12-18 — 두 세션이 같은 수집 파일을 번갈아 고쳐 문제가 생김). 2026-11-28 부터 OK포스 · 나이스 · 네이버에 들어가 모으는 것은 그룹웨어 서버 한 곳이고, 그룹웨어가 b 에 같은 모양으로 올린다. 그 세션 몫: 수집기 `apps/collector/src` 의 `okpos.ts` · `nibs.ts` · `naverBook.ts` · `niceMail.ts` · `firebase.ts` · `reports.ts`(그룹웨어 서버가 옮겨 씀) · `collect.ts` · `extra.ts` · `naver.ts` · `live.ts` · `liveLoop.ts` · `work.ts` · `survey.ts`, 수집 규칙 `packages/core` 의 `receipt.ts` · `part.ts` · `extra.ts` · `live.ts` · `naverAuto.ts`, 수집 예약(`pos-collect` · `extra-collect` · `naver-collect` · `live-collect` · `live-rescue` · `naver-ask`), 그룹웨어로 옮기기(그룹웨어 `tools/sync-report.mjs`). **'보고시스템/제방관리' 세션은 빵 규칙 · 목요일 빵 계획 · 예약 작업 2개 · 클라우드 보안 규칙만** 하고, 위 파일을 고치지 않으며 **수집 예약을 깃허브에서 손으로 돌리지 않는다**(매장 포스 PC 가 들어가 '한 곳에서만'이 깨짐 — 그룹웨어 서버가 고장 난 날 사장님이 정할 때만). 자료가 가는 길 · 까닭: 그룹웨어 `docs/BIZ_DATA.md` 5-8장
 - POS DB·OK포스 파일은 **읽기만** 한다. SELECT 외 쿼리 금지, OK포스 설정·암호화된 계정을 풀거나 바꾸지 않는다.
 - 카드번호·전화번호 등 개인정보는 다루지 않는다. 영수증별 엑셀에서 쓰는 칸은 포스번호·영수증번호·구분·최초주문·상품명·수량·금액뿐. 예외: B '키즈 실시간'(deskLive)은 사장님 지시(2026-10-16)로 열쇠를 가진 손님 이름 · 전화번호를 보여 줌 — 문서 하나만 덮어쓰고 폰에 쌓지 않음 (`docs/KIDS_LIVE.md`)
 - 매출 자료 파일(엑셀·CSV)은 저장소에 넣지 않는다.
