@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { chromium, type Frame } from "playwright";
 import { parseReceiptSheet } from "@report/core";
-import { EXCEL_BLOCKED, EXCEL_WAIT_MS, gridTable, isExcelBlocked, Okpos, OkposExcelBlocked, readRows, setExcelWait } from "../src/okpos";
+import { EXCEL_BLOCKED, EXCEL_WAIT_MS, gridTable, isExcelBlocked, isLoginRefused, LOGIN_REFUSED_ALERT, Okpos, OkposExcelBlocked, readRows, setExcelWait } from "../src/okpos";
 
 const MSG = "서버 작업으로 인해 엑셀 다운로드를 잠시 제한하고 있습니다. 작업 완료 후 정상적으로 열릴 예정이니 양해 부탁드립니다. 불편을 드려 죄송합니다.";
 const DAY = "2026-12-15";
@@ -43,6 +43,19 @@ describe("엑셀 막힘 안내 알아보기", () => {
     expect(isExcelBlocked(e)).toBe(true);
     expect(isExcelBlocked(new Error("90초 안에 안 끝남"))).toBe(false);
     expect(isExcelBlocked(undefined)).toBe(false);
+  });
+});
+
+describe("로그인 거절 안내 알아보기 (2026-12-18 — 계정 잠김)", () => {
+  it("잠김 · 비밀번호 틀림 · 로그인 실패 · 접속 제한은 거절, 엑셀 제한 · 잠시 기다림 · 공지는 아님", () => {
+    for (const m of ["비밀번호를 5회 이상 잘못 입력하여 계정이 잠겼습니다.", "계정 잠금 상태입니다. 고객센터로 문의하세요.", "아이디 또는 비밀번호가 일치하지 않습니다.", "비밀번호가 틀렸습니다. (3/5)", "로그인에 실패하였습니다.", "접속이 제한된 계정입니다."])
+      expect(LOGIN_REFUSED_ALERT.test(m)).toBe(true);
+    for (const m of [MSG, "잠시만 기다려 주세요.", "조회되었습니다.", "12월 정기 점검 안내"]) expect(LOGIN_REFUSED_ALERT.test(m)).toBe(false);
+  });
+  it("거절 오류인지 — '로그인 안 됨'으로 시작하는 글만", () => {
+    expect(isLoginRefused(new Error("로그인 안 됨 — 아이디 · 비밀번호를 확인해 주세요"))).toBe(true);
+    expect(isLoginRefused(new Error("로그인 화면을 못 엶 (503)"))).toBe(false);
+    expect(isLoginRefused(undefined)).toBe(false);
   });
 });
 
@@ -339,6 +352,52 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
       }),
     );
   }, 30_000);
+
+  /* 가짜 로그인 화면 — ?lock=1 이면 [로그인]에 잠김 안내 창만 뜨고 로그인 화면 그대로 · ?notice=1 이면 안내 창 뒤 '매출관리' 화면으로 */
+  const LOGIN_PAGE = `<!doctype html><meta charset="utf-8"><body><input id="user_id"><input id="user_pwd" type="password">
+    <img onclick="doSubmit()" alt="로그인"><script>
+    const q = new URLSearchParams(location.search);
+    function doSubmit() {
+      if (q.get("lock") === "1") { alert("비밀번호를 5회 이상 잘못 입력하여 계정이 잠겼습니다."); return; }
+      alert("비밀번호를 바꾼 지 90일이 지났습니다. 바꾸시기를 권합니다.");
+      document.body.innerHTML = "<a>매출관리</a>";
+    }</script>`;
+  async function withLogin<T>(query: string, go: (ok: Okpos, log: string[]) => Promise<T>) {
+    const orig = chromium.launch.bind(chromium);
+    (chromium as any).launch = (o: any = {}) => orig({ ...o, executablePath: CHROME });
+    const ok = await Okpos.open();
+    (chromium as any).launch = orig;
+    const page = (ok as any).page;
+    await page.context().route(/nice\.okpos\.co\.kr/, (route: any) => route.fulfill({ contentType: "text/html", body: LOGIN_PAGE }));
+    const log: string[] = [];
+    const say0 = console.log;
+    console.log = (...xs: unknown[]) => void log.push(xs.join(" "));
+    // 로그인 화면 주소에 시험 조건을 붙임
+    const goto0 = page.goto.bind(page);
+    page.goto = (u: string, o: any) => goto0(`${u}?${query}`, o);
+    try {
+      return await go(ok, log);
+    } finally {
+      console.log = say0;
+      await ok.close();
+    }
+  }
+  it("잠김 안내가 뜨고 로그인 화면 그대로면 '로그인 안 됨 (OK포스 안내: …)' — 거절로 알아봄", async () => {
+    await withLogin("lock=1", async (ok) => {
+      const e = await ok.login("owner-test", "x").then(
+        () => null,
+        (x) => x,
+      );
+      expect(isLoginRefused(e)).toBe(true);
+      expect(String(e.message)).toMatch(/^로그인 안 됨 \(OK포스 안내: '비밀번호를 5회 이상 잘못 입력하여 계정이 잠겼습니다\.'\) — .*계정 잠김을 확인해 주세요/);
+    });
+  }, 40_000);
+  it("안내 창이 떠도 로그인이 되면(비밀번호 변경 권유) 거절이 아님", async () => {
+    await withLogin("notice=1", async (ok, log) => {
+      await ok.login("owner-test", "x");
+      expect(log).toContain("로그인 됨");
+    });
+  }, 40_000);
 
   it("막힘이 아니면 예전처럼 파일을 받음 (다른 알림 창이 먼저 떠도)", async () => {
     for (const mode of ["ok", "other"]) {

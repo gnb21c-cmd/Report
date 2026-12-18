@@ -146,6 +146,10 @@ const normDay = (s: string) => {
   const m = String(s).match(/(\d{4})[-./]?(\d{1,2})[-./]?(\d{1,2})/);
   return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : "";
 };
+/** 로그인 때 이 안내가 뜨면 거절 — 잠김 · 비밀번호 틀림 · 로그인 실패 · 로그인 제한 (2026-12-18) */
+export const LOGIN_REFUSED_ALERT = /잠[기겼김금]|잠금|비밀번호.{0,12}(?:틀|일치하지|오류|확인)|아이디.{0,12}(?:틀|일치하지|없|확인)|로그인.{0,8}(?:실패|제한)|접속.{0,6}제한/;
+/** OK포스 로그인 거절인지 (login 이 던진 글) — 다시 로그인하면 계정이 잠길 수 있어 바로 멈춤 */
+export const isLoginRefused = (e: unknown) => /^로그인 안 됨/.test(String((e as Error | undefined)?.message ?? ""));
 /** 엑셀 받기를 OK포스가 막은 것인지 — 다시 로그인해도 소용없으니 바로 멈춤 */
 export const isExcelBlocked = (e: unknown) => e instanceof OkposExcelBlocked || (e as Error | undefined)?.name === "OkposExcelBlocked";
 
@@ -177,8 +181,10 @@ export class Okpos {
     // tsx(esbuild)가 함수 이름 도우미 __name 을 끼워 넣음 → 화면 안에서도 있게
     await ctx.addInitScript("globalThis.__name = (f) => f");
     const page = await ctx.newPage();
+    const ok = new Okpos(browser, page);
     page.on("dialog", async (d) => {
-      say(`[알림창] ${mask(d.message())}`);
+      ok.lastAlert = mask(d.message());
+      say(`[알림창] ${ok.lastAlert}`);
       await d.accept().catch(() => {});
     });
     // 공지 팝업 창은 바로 닫음 — 닫기 전에 주소(물음표 앞 · 숫자 가림)만 기록 (엑셀 받기가 새 창으로 바뀌었는지 보려고, 2026-12-18)
@@ -194,13 +200,18 @@ export class Okpos {
         })
         .catch(() => {});
     });
-    return new Okpos(browser, page);
+    return ok;
   }
+
+  /** 마지막 알림창 글 (가린 것) — 로그인이 거절됐을 때 OK포스가 무엇이라 했는지 까닭에 넣음 */
+  lastAlert = "";
 
   close() {
     return this.browser.close();
   }
 
+  /** 로그인 — 거절되면(로그인 화면 그대로 · 잠김 · 비밀번호 틀림 안내) '로그인 안 됨 — …' 으로 던짐
+      (그룹웨어 서버는 이 글로 OK포스 거절을 알아보고, 열쇠를 다시 넣을 때까지 로그인하지 않음 — 계정 잠김 막기, 2026-12-18) */
   async login(id: string, pw: string) {
     const p = this.page;
     const res = await p.goto(LOGIN, { waitUntil: "domcontentloaded", timeout: 30000 });
@@ -208,13 +219,17 @@ export class Okpos {
     await p.waitForSelector("#user_pwd", { timeout: 15000 });
     await p.fill("#user_id", id);
     await p.fill("#user_pwd", pw);
+    this.lastAlert = "";
     const go = p.locator("img[onclick*='doSubmit']").first();
     if (await go.count()) await go.click();
     else await p.press("#user_pwd", "Enter");
     await p.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+    const told = () => (this.lastAlert ? ` (OK포스 안내: '${this.lastAlert.slice(0, 80)}')` : "");
+    // 로그인이 안 된 채 잠김 · 비밀번호 틀림 안내가 떴거나 로그인 화면 그대로면 거절 (2026-12-18 — 사장님이 OK포스 계정 잠김을 봄)
     if (!(await p.locator("text=매출관리").count()) && !p.frames().some((f) => f.url().includes("top_frame"))) {
       await p.waitForTimeout(3000);
-      if (p.url().includes("login_form")) throw new Error("로그인 안 됨 — 아이디 · 비밀번호(OKPOS_ID · OKPOS_PW)를 확인해 주세요");
+      if (LOGIN_REFUSED_ALERT.test(this.lastAlert) || p.url().includes("login_form"))
+        throw new Error(`로그인 안 됨${told()} — 아이디 · 비밀번호(OKPOS_ID · OKPOS_PW) · 계정 잠김을 확인해 주세요`);
     }
     say("로그인 됨");
   }
