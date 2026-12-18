@@ -2,11 +2,11 @@
    15분 칸마다 90초씩 헛기다리고 다시 로그인해 칸 하나에 7분이 걸렸음)
    → 바로 알아보고, 엑셀 대신 조회한 화면 표를 읽음 (사장님 2026-12-15 — 합계 줄과 줄마다 더한 값이 딱 맞을 때만)
    가짜 영수증별매출상세현황 화면 — 진짜 크롬. 진짜 계정 · 매출 없음 (지어낸 상품 · 금액) */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { chromium, type Frame } from "playwright";
 import { parseReceiptSheet } from "@report/core";
-import { EXCEL_BLOCKED, EXCEL_WAIT_MS, gridTable, isExcelBlocked, isLoginRefused, LOGIN_REFUSED_ALERT, Okpos, OkposExcelBlocked, readRows, setExcelWait } from "../src/okpos";
+import { EXCEL_BLOCKED, EXCEL_WAIT_MS, gridTable, isExcelBlocked, isLoginRefused, LOGIN_REFUSED_ALERT, Okpos, OkposExcelBlocked, readRows, setExcelFallback, setExcelWait } from "../src/okpos";
 
 const MSG = "서버 작업으로 인해 엑셀 다운로드를 잠시 제한하고 있습니다. 작업 완료 후 정상적으로 열릴 예정이니 양해 부탁드립니다. 불편을 드려 죄송합니다.";
 const DAY = "2026-12-15";
@@ -167,7 +167,52 @@ const PAGE = `<!doctype html><meta charset="utf-8"><body>
 </script>`;
 
 const CHROME = ["/opt/pw-browsers/chromium-1243/chrome-linux64/chrome", chromium.executablePath()].find((p) => p && existsSync(p));
-describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", () => {
+describe.skipIf(!CHROME)("가짜 OK포스 — 리스트만 (기본 · 엑셀은 누르지 않음, 사장님 2026-12-18)", () => {
+  async function open<T>(query: string, go: (ok: Okpos, mf: Frame, log: string[]) => Promise<T>) {
+    const orig = chromium.launch.bind(chromium);
+    (chromium as any).launch = (o: any = {}) => orig({ ...o, executablePath: CHROME });
+    const ok = await Okpos.open();
+    (chromium as any).launch = orig;
+    const page = (ok as any).page;
+    await page.context().route(/nice\.okpos\.co\.kr/, (route: any) => route.fulfill({ contentType: "text/html", body: PAGE }));
+    const log: string[] = [];
+    const say0 = console.log;
+    console.log = (...xs: unknown[]) => void log.push(xs.join(" "));
+    try {
+      await page.goto(`https://nice.okpos.co.kr/sale/receipt.jsp?${query}`);
+      return await go(ok, page.mainFrame(), log);
+    } finally {
+      console.log = say0;
+      await ok.close();
+    }
+  }
+  it("리스트가 합계 줄과 맞으면 그대로 — 엑셀이 열려 있어도 누르지 않음", async () => {
+    await open("mode=ok&sum=in&junk=1", async (ok, mf, log) => {
+      const d = await ok.download(mf, DAY, { allowEmpty: true });
+      expect(d).toMatchObject({ screen: true, rows: 5 });
+      expect(parseReceiptSheet(readRows(d.buf)).sheetNet).toBe(27000);
+      expect(log.some((l) => /엑셀/.test(l))).toBe(false);
+    });
+  }, 30_000);
+  it("리스트가 합계 줄과 안 맞으면 엑셀을 누르지 않고 바로 막힘(다시 로그인 안 함) — '조회 리스트를 못 읽음 · 다음 차례에 다시'", async () => {
+    await open("mode=ok&sum=bad", async (ok, mf, log) => {
+      const t0 = Date.now();
+      const e = await ok.download(mf, DAY).then(
+        () => null,
+        (x) => x,
+      );
+      expect(Date.now() - t0).toBeLessThan(10_000);
+      expect(isExcelBlocked(e)).toBe(true);
+      expect(String(e.message)).toMatch(/^OK포스 조회 리스트\(화면 표\)를 못 읽음 — .*합계 줄과 다름.* \(엑셀은 나이스정보통신이 막아 둬 쓰지 않음\) — 다음 차례에 다시 읽음$/);
+      expect(log.some((l) => /엑셀을 한 번 눌러 봄/.test(l))).toBe(false);
+      expect(log.some((l) => l.startsWith("[알림창]"))).toBe(false);
+    });
+  }, 30_000);
+});
+
+describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬 · 엑셀 눌러 보기를 켠 시험)", () => {
+  beforeEach(() => setExcelFallback(true));
+  afterEach(() => setExcelFallback(false));
   async function withOkpos<T>(query: string, go: (ok: Okpos, mf: Frame, log: string[]) => Promise<T>) {
     const orig = chromium.launch.bind(chromium);
     (chromium as any).launch = (o: any = {}) => orig({ ...o, executablePath: CHROME });
@@ -193,7 +238,7 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
   };
 
   for (const sum of ["in", "after"])
-    it(`안내 창이 뜨면 90초를 기다리지 않고 화면 표로 읽음 (합계 줄 ${sum === "in" ? "마지막 줄 안" : "바로 아래"})`, async () => {
+    it(`엑셀을 누르지 않고 조회한 화면 표를 바로 읽음 (합계 줄 ${sum === "in" ? "마지막 줄 안" : "바로 아래"}) — 2026-12-18 사장님`, async () => {
       await withOkpos(`mode=blocked&sum=${sum}`, async (ok, mf, log) => {
         const t0 = Date.now();
         const d = await ok.download(mf, DAY, { allowEmpty: true });
@@ -206,7 +251,7 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
         expect(sheet.lines[3]).toMatchObject({ pos: "02", receipt: "0006", time: "15:14:26", qty: 2, net: 9000 });
         expect(sheet.sheetNet).toBe(27000);
         expect(log.some((l) => /화면 표로 읽음 — 줄 5개 · 합계 줄과 일치/.test(l))).toBe(true);
-        expect(log.some((l) => l.startsWith("[알림창]"))).toBe(true);
+        expect(log.some((l) => l.startsWith("[알림창]"))).toBe(false); // 엑셀을 누르지 않았음
         noValues(log);
       });
     }, 30_000);
@@ -311,41 +356,38 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
       setExcelWait(was);
     }
   };
-  it("안내 창 없이 파일만 안 와도 기다리는 시간 뒤 화면 표로 읽음 — 합계 줄과 일치", async () => {
-    await quick(() =>
-      withOkpos("mode=nofile&sum=in&junk=1", async (ok, mf, log) => {
-        const t0 = Date.now();
-        const d = await ok.download(mf, DAY, { allowEmpty: true });
-        expect(Date.now() - t0).toBeLessThan(10_000);
-        expect(d.screen).toBe(true);
-        expect(d.rows).toBe(5);
-        const sheet = parseReceiptSheet(readRows(d.buf));
-        expect(sheet.lines).toHaveLength(5);
-        expect(sheet.sheetNet).toBe(27000);
-        expect(log.some((l) => /엑셀 파일이 1\.5초 안에 안 옴 \(안내 창 없음\) — 조회한 화면 표를 읽어 봄/.test(l))).toBe(true);
-        expect(log.some((l) => /엑셀 파일이 안 와 화면 표로 읽음 — 줄 5개 · 합계 줄과 일치/.test(l))).toBe(true);
-        noValues(log);
-      }),
-    );
+  it("엑셀이 안 오는 날(2026-12-17 17:30 ~)도 기다리지 않음 — 화면 표가 맞으면 엑셀을 누르지 않으니 바로", async () => {
+    await withOkpos("mode=nofile&sum=in&junk=1", async (ok, mf, log) => {
+      const t0 = Date.now();
+      const d = await ok.download(mf, DAY, { allowEmpty: true });
+      expect(Date.now() - t0).toBeLessThan(10_000);
+      expect(d.screen).toBe(true);
+      expect(d.rows).toBe(5);
+      const sheet = parseReceiptSheet(readRows(d.buf));
+      expect(sheet.lines).toHaveLength(5);
+      expect(sheet.sheetNet).toBe(27000);
+      expect(log.some((l) => /엑셀 파일/.test(l))).toBe(false);
+      noValues(log);
+    });
   }, 30_000);
   it("파일이 안 오고 화면 표 합계도 안 맞으면 쓰지 않음 — 까닭에 '파일이 안 옴' · 다시 로그인하지 않게 막힘으로", async () => {
     await quick(() =>
-      withOkpos("mode=nofile&sum=bad", async (ok, mf) => {
+      withOkpos("mode=nofile&sum=bad", async (ok, mf, log) => {
         const e = await ok.download(mf, DAY).then(
           () => null,
           (x) => x,
         );
         expect(isExcelBlocked(e)).toBe(true);
         expect(String(e.message)).toMatch(/엑셀 파일이 1\.5초 안에 안 옴 \(안내 창 없음\) · 화면 표로도 못 읽음 — .*합계 줄과 다름/);
+        expect(log.some((l) => /화면 표로 못 읽음 — .* — 엑셀을 한 번 눌러 봄/.test(l))).toBe(true);
+        expect(log.some((l) => /엑셀 파일도 1\.5초 안에 안 옴/.test(l))).toBe(true);
       }),
     );
   }, 30_000);
-  it("엑셀이 새 창으로 열리면 주소(숫자 가림)를 기록하고 닫음 · 파일이 안 오면 화면 표로", async () => {
+  it("(화면 표가 안 맞아) 누른 엑셀이 새 창으로 열리면 주소(숫자 가림)를 기록하고 닫음 · 파일이 안 오면 막힘으로", async () => {
     await quick(() =>
-      withOkpos("mode=popup&sum=in", async (ok, mf, log) => {
-        const d = await ok.download(mf, DAY);
-        expect(d.screen).toBe(true);
-        expect(d.rows).toBe(5);
+      withOkpos("mode=popup&sum=bad", async (ok, mf, log) => {
+        await expect(ok.download(mf, DAY)).rejects.toThrow(/엑셀 파일이 1\.5초 안에 안 옴/);
         const line = log.find((l) => l.startsWith("[새 창]")) || "";
         expect(line).toMatch(/excelDown\.jsp — 닫음/);
         expect(line).not.toContain("1234567");
@@ -399,9 +441,17 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
     });
   }, 40_000);
 
-  it("막힘이 아니면 예전처럼 파일을 받음 (다른 알림 창이 먼저 떠도)", async () => {
+  it("엑셀이 열려 있어도 화면 표가 맞으면 엑셀을 누르지 않음", async () => {
+    await withOkpos("mode=ok", async (ok, mf, log) => {
+      const d = await ok.download(mf, DAY);
+      expect(d.screen).toBe(true);
+      expect(d.rows).toBe(5);
+      expect(log.some((l) => /엑셀을 한 번 눌러 봄/.test(l))).toBe(false);
+    });
+  }, 30_000);
+  it("화면 표가 안 맞으면 엑셀을 한 번 눌러 받음 — 풀려 있으면 예전처럼 파일 (다른 알림 창이 먼저 떠도)", async () => {
     for (const mode of ["ok", "other"]) {
-      await withOkpos(`mode=${mode}`, async (ok, mf) => {
+      await withOkpos(`mode=${mode}&sum=bad`, async (ok, mf) => {
         const d = await ok.download(mf, DAY);
         expect(d.screen).toBeUndefined();
         expect(d.rows).toBe(5);
@@ -415,7 +465,7 @@ describe.skipIf(!CHROME)("가짜 OK포스 — 엑셀 막힘 (진짜 크롬)", ()
       await expect(ok.download(mf, DAY)).rejects.toThrow(/잠시 막아 둠/);
       const page = (ok as any).page;
       // 막힘이 풀린 것처럼 — 파일을 주는 화면으로
-      await page.goto("https://nice.okpos.co.kr/sale/receipt.jsp?mode=ok");
+      await page.goto("https://nice.okpos.co.kr/sale/receipt.jsp?mode=ok&sum=none");
       const d = await ok.download(page.mainFrame(), DAY);
       expect(d.screen).toBeUndefined();
       expect(page.listenerCount("dialog")).toBe(1); // Okpos.open 의 알림창 기록만
