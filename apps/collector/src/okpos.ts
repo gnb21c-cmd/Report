@@ -24,12 +24,24 @@ export const say = (...xs: unknown[]) => console.log(...xs);
     칸마다 90초씩 헛기다리고 다시 로그인했음) */
 export const EXCEL_BLOCKED = /엑셀\s*다운로드를?\s*(?:잠시\s*)?제한/;
 export class OkposExcelBlocked extends Error {
-  /** why = 화면 표로도 못 읽은 까닭 */
-  constructor(why = "") {
-    super(`OK포스가 엑셀 다운로드를 잠시 막아 둠 (OK포스 서버 작업 안내 창)${why ? ` · 화면 표로도 못 읽음 — ${why}` : ""} — 풀리면 다음 차례부터 저절로 받음`);
+  /** why = 화면 표(조회 리스트)로 못 읽은 까닭 · how = notice(안내 창) · nofile(안내 창 없이 파일만 안 옴 — 2026-12-17 17:30 ~)
+      · screen(엑셀은 누르지 않고 리스트만 — 2026-12-18 사장님: 엑셀은 언제 풀릴지 모름) */
+  constructor(why = "", how: "notice" | "nofile" | "screen" = "notice") {
+    super(
+      how === "screen"
+        ? `OK포스 조회 리스트(화면 표)를 못 읽음${why ? ` — ${why}` : ""} (엑셀은 나이스정보통신이 막아 둬 쓰지 않음) — 다음 차례에 다시 읽음`
+        : `${how === "nofile" ? `OK포스 엑셀 파일이 ${EXCEL_WAIT_MS / 1000}초 안에 안 옴 (안내 창 없음)` : "OK포스가 엑셀 다운로드를 잠시 막아 둠 (OK포스 서버 작업 안내 창)"}${why ? ` · 화면 표로도 못 읽음 — ${why}` : ""} — 풀리면 다음 차례부터 저절로 받음`,
+    );
     this.name = "OkposExcelBlocked";
   }
 }
+/** 엑셀 파일을 기다리는 시간 — 넘으면 안내 창이 없어도 조회한 화면 표를 읽음 (2026-12-18, 예전 90초 헛기다림 뒤 실패) */
+export let EXCEL_WAIT_MS = 45_000;
+/** 시험용 — 기다리는 시간 바꾸기 */
+export const setExcelWait = (ms: number) => void (EXCEL_WAIT_MS = ms);
+/** 리스트(화면 표)를 못 읽었을 때 엑셀을 눌러 볼지 — 기본 끔 (사장님 2026-12-18: "엑셀은 언제 풀릴지 모르니 리스트상의 내역을 활용") · 시험에서만 켬 */
+export let EXCEL_FALLBACK = false;
+export const setExcelFallback = (on: boolean) => void (EXCEL_FALLBACK = on);
 
 /** 화면 표에서 꼭 있어야 하는 칸 (receipt.ts parseReceiptSheet 와 같은 이름) */
 const GRID_NEED: [string, string[]][] = [
@@ -140,6 +152,10 @@ const normDay = (s: string) => {
   const m = String(s).match(/(\d{4})[-./]?(\d{1,2})[-./]?(\d{1,2})/);
   return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : "";
 };
+/** 로그인 때 이 안내가 뜨면 거절 — 잠김 · 비밀번호 틀림 · 로그인 실패 · 로그인 제한 (2026-12-18) */
+export const LOGIN_REFUSED_ALERT = /잠[기겼김금]|잠금|비밀번호.{0,12}(?:틀|일치하지|오류|확인)|아이디.{0,12}(?:틀|일치하지|없|확인)|로그인.{0,8}(?:실패|제한)|접속.{0,6}제한/;
+/** OK포스 로그인 거절인지 (login 이 던진 글) — 다시 로그인하면 계정이 잠길 수 있어 바로 멈춤 */
+export const isLoginRefused = (e: unknown) => /^로그인 안 됨/.test(String((e as Error | undefined)?.message ?? ""));
 /** 엑셀 받기를 OK포스가 막은 것인지 — 다시 로그인해도 소용없으니 바로 멈춤 */
 export const isExcelBlocked = (e: unknown) => e instanceof OkposExcelBlocked || (e as Error | undefined)?.name === "OkposExcelBlocked";
 
@@ -171,19 +187,37 @@ export class Okpos {
     // tsx(esbuild)가 함수 이름 도우미 __name 을 끼워 넣음 → 화면 안에서도 있게
     await ctx.addInitScript("globalThis.__name = (f) => f");
     const page = await ctx.newPage();
+    const ok = new Okpos(browser, page);
     page.on("dialog", async (d) => {
-      say(`[알림창] ${mask(d.message())}`);
+      ok.lastAlert = mask(d.message());
+      say(`[알림창] ${ok.lastAlert}`);
       await d.accept().catch(() => {});
     });
-    // 공지 팝업 창은 바로 닫음
-    page.on("popup", (p) => void p.close().catch(() => {}));
-    return new Okpos(browser, page);
+    // 공지 팝업 창은 바로 닫음 — 닫기 전에 주소(물음표 앞 · 숫자 가림)만 기록 (엑셀 받기가 새 창으로 바뀌었는지 보려고, 2026-12-18)
+    page.on("popup", (p) => {
+      // 새 창은 처음에 빈 주소 — 주소가 잡힐 때까지 3초만 기다렸다가 적고 닫음
+      void p
+        .waitForURL((u) => u.href !== "about:blank", { timeout: 3000, waitUntil: "commit" })
+        .catch(() => {})
+        .then(() => {
+          const u = p.url();
+          say(`[새 창] ${mask((u && u !== "about:blank" ? u : "").split("?")[0] || "(빈 주소)")} — 닫음`);
+          return p.close();
+        })
+        .catch(() => {});
+    });
+    return ok;
   }
+
+  /** 마지막 알림창 글 (가린 것) — 로그인이 거절됐을 때 OK포스가 무엇이라 했는지 까닭에 넣음 */
+  lastAlert = "";
 
   close() {
     return this.browser.close();
   }
 
+  /** 로그인 — 거절되면(로그인 화면 그대로 · 잠김 · 비밀번호 틀림 안내) '로그인 안 됨 — …' 으로 던짐
+      (그룹웨어 서버는 이 글로 OK포스 거절을 알아보고, 열쇠를 다시 넣을 때까지 로그인하지 않음 — 계정 잠김 막기, 2026-12-18) */
   async login(id: string, pw: string) {
     const p = this.page;
     const res = await p.goto(LOGIN, { waitUntil: "domcontentloaded", timeout: 30000 });
@@ -191,13 +225,17 @@ export class Okpos {
     await p.waitForSelector("#user_pwd", { timeout: 15000 });
     await p.fill("#user_id", id);
     await p.fill("#user_pwd", pw);
+    this.lastAlert = "";
     const go = p.locator("img[onclick*='doSubmit']").first();
     if (await go.count()) await go.click();
     else await p.press("#user_pwd", "Enter");
     await p.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+    const told = () => (this.lastAlert ? ` (OK포스 안내: '${this.lastAlert.slice(0, 80)}')` : "");
+    // 로그인이 안 된 채 잠김 · 비밀번호 틀림 안내가 떴거나 로그인 화면 그대로면 거절 (2026-12-18 — 사장님이 OK포스 계정 잠김을 봄)
     if (!(await p.locator("text=매출관리").count()) && !p.frames().some((f) => f.url().includes("top_frame"))) {
       await p.waitForTimeout(3000);
-      if (p.url().includes("login_form")) throw new Error("로그인 안 됨 — 아이디 · 비밀번호(OKPOS_ID · OKPOS_PW)를 확인해 주세요");
+      if (LOGIN_REFUSED_ALERT.test(this.lastAlert) || p.url().includes("login_form"))
+        throw new Error(`로그인 안 됨${told()} — 아이디 · 비밀번호(OKPOS_ID · OKPOS_PW) · 계정 잠김을 확인해 주세요`);
     }
     say("로그인 됨");
   }
@@ -264,9 +302,12 @@ export class Okpos {
     say(`${store} 매장 고름 (${how || "두 번 누름"})`);
   }
 
-  /** 그 날짜 조회 → 엑셀 받기 (allowEmpty: 영수증이 0줄이면 엑셀을 누르지 않고 rows 0 으로 — 오늘 마감 전 수집용, OKPOS 가 '출력할 자료가 없습니다'만 띄우고 파일을 안 줌)
-      엑셀이 막히면('서버 작업으로 엑셀 다운로드를 잠시 제한' 창 — 2026-12-15) 조회한 화면 표를 읽어 같은 모양 엑셀로 만들어 돌려줌 (screen: true)
-      — 합계 줄과 줄마다 더한 값이 딱 맞을 때만, 아니면 OkposExcelBlocked */
+  /** 그 날짜 조회 → **조회한 화면 표를 바로 읽음** (사장님 2026-12-18 — 나이스정보통신이 14일 무렵 공격을 받은 뒤 엑셀 내려받기를 막아 둠:
+      사람이 눌러도 안 받아지고 로그인 · 조회는 됨) — 합계 줄과 줄마다 더한 값이 딱 맞으면 엑셀을 누르지 않고 같은 모양 엑셀로 만들어 돌려줌 (screen: true)
+      화면 표가 안 맞거나 못 읽으면 엑셀은 누르지 않고 OkposExcelBlocked('screen' — 다시 로그인해도 같음, 다음 차례에 다시)
+      — 사장님 2026-12-18 "엑셀은 언제 풀릴지 모르니 리스트상의 내역을 활용". EXCEL_FALLBACK(시험용)을 켜면 그때만 엑셀을 한 번 눌러 봄
+      ('엑셀 다운로드를 잠시 제한' 안내 창이 뜨거나 45초 안에 파일이 안 오면 막힘)
+      allowEmpty: 영수증이 0줄이면 rows 0 (오늘 마감 전 · 키즈 — OKPOS 가 '출력할 자료가 없습니다'만 띄우고 파일을 안 줌) */
   async download(mf: Frame, date: string, opts: { allowEmpty?: boolean } = {}): Promise<{ buf: Uint8Array; rows: number; name: string; screen?: boolean }> {
     await mf.evaluate(`document.getElementById("date1").value = ${JSON.stringify(date)}`);
     await mf.evaluate(`window.__searched = false; (function () { var old = window.mySheet1_OnSearchEnd; window.mySheet1_OnSearchEnd = function () { window.__searched = true; if (old) return old.apply(this, arguments); }; })(); fnSearch();`);
@@ -274,9 +315,33 @@ export class Okpos {
     const rows = Number(await mf.evaluate("mySheet1.RowCount()"));
     if (!done && !(rows > 0)) throw new Error("조회가 60초 안에 안 끝남");
     if (opts.allowEmpty && done && rows === 0) return { buf: new Uint8Array(), rows: 0, name: "" };
-    const dl = this.page.waitForEvent("download", { timeout: 90000 });
+    // 1) 조회한 화면 표 — 사람이 보는 것과 같은 줄 · 합계 (사장님 2026-12-15 · 12-18)
+    let why = "";
+    let g: GridRead | null = null;
+    try {
+      g = await this.readGrid(mf);
+      const t = gridTable(g, date);
+      if (t.lines === 0) {
+        say(`  화면 표로 읽음 — 영수증 없음 (합계 0)`);
+        if (opts.allowEmpty) return { buf: new Uint8Array(), rows: 0, name: "", screen: true };
+        throw new Error("화면 표에 영수증이 없음");
+      }
+      say(`  화면 표로 읽음 — 줄 ${t.lines}개 · 합계 줄과 일치 (${gridInfo(g)})`);
+      const book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(t.table), "화면");
+      return { buf: new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer), rows: t.lines, name: "화면 표", screen: true };
+    } catch (e2) {
+      why = (e2 as Error).message;
+      // 과정 기록에도 까닭 · 읽은 표 모양 (값 없이) — 수집 기록 줄은 길면 잘려서 (2026-12-15)
+      say(`  화면 표로 못 읽음 — ${mask(why).replace(/ — 다 안 읽혔을 수 있어 안 씀$/, "")}${EXCEL_FALLBACK ? " — 엑셀을 한 번 눌러 봄" : ""}`);
+      if (g) say(`  읽은 표 (값 없이): ${gridInfo(g)}`);
+      say(`  화면 표 모양 (값 없이): ${await this.sheetShape(mf)}`);
+      // 엑셀은 누르지 않음 — 다시 로그인해도 같으니 막힘으로 (그 매장만 실패 · 다음 차례에 다시)
+      if (!EXCEL_FALLBACK) throw new OkposExcelBlocked(mask(why), "screen");
+    }
+    // 2) 화면 표가 안 맞을 때만 엑셀 — 안내 창이 뜨면 바로, 안 뜨면 45초 기다림
+    const dl = this.page.waitForEvent("download", { timeout: EXCEL_WAIT_MS });
     dl.catch(() => {}); // 막힘 안내가 먼저 오면 이 기다림은 버림
-    // 엑셀을 눌렀는데 '서버 작업으로 엑셀 다운로드를 잠시 제한' 창이 뜨면 90초를 기다리지 않고 바로 멈춤
     let onDialog: ((d: Dialog) => void) | undefined;
     const blocked = new Promise<never>((_, no) => {
       onDialog = (d) => {
@@ -290,29 +355,10 @@ export class Okpos {
       await mf.evaluate(`doAction("excel", 1)`);
       d = await Promise.race([dl, blocked]);
     } catch (e) {
-      if (!isExcelBlocked(e)) throw e;
-      // 엑셀 대신 화면 표 — 사람이 보는 것과 같은 줄 · 합계 (사장님 2026-12-15)
-      let g: GridRead | null = null;
-      try {
-        g = await this.readGrid(mf);
-        const t = gridTable(g, date);
-        if (t.lines === 0) {
-          say(`  엑셀이 막혀 화면 표로 읽음 — 영수증 없음 (합계 0)`);
-          if (opts.allowEmpty) return { buf: new Uint8Array(), rows: 0, name: "", screen: true };
-          throw new Error("화면 표에 영수증이 없음");
-        }
-        say(`  엑셀이 막혀 화면 표로 읽음 — 줄 ${t.lines}개 · 합계 줄과 일치 (${gridInfo(g)})`);
-        const book = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(t.table), "화면");
-        return { buf: new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer), rows: t.lines, name: "화면 표", screen: true };
-      } catch (e2) {
-        const why = (e2 as Error).message;
-        // 과정 기록에도 까닭 · 읽은 표 모양 (값 없이) — 수집 기록 줄은 길면 잘려서 (2026-12-15)
-        say(`  화면 표로 못 읽음 — ${mask(why).replace(/ — 다 안 읽혔을 수 있어 안 씀$/, "")}`);
-        if (g) say(`  읽은 표 (값 없이): ${gridInfo(g)}`);
-        say(`  화면 표 모양 (값 없이): ${await this.sheetShape(mf)}`);
-        throw new OkposExcelBlocked(mask(why));
-      }
+      const nofile = !isExcelBlocked(e) && (e as Error | undefined)?.name === "TimeoutError";
+      if (!isExcelBlocked(e) && !nofile) throw e;
+      if (nofile) say(`  엑셀 파일도 ${EXCEL_WAIT_MS / 1000}초 안에 안 옴 (안내 창 없음)`);
+      throw new OkposExcelBlocked(mask(why), nofile ? "nofile" : "notice");
     } finally {
       if (onDialog) this.page.off("dialog", onDialog);
     }
