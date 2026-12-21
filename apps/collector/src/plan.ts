@@ -19,7 +19,7 @@
      매니저가 계획 수량 그대로 확정했으면 올림, 매니저가 고친 수량이면 그대로 (core roundUnitOrder)
    PLAN_TODAY=YYYY-MM-DD 로 날을 정해 시험할 수 있음 · PLAN_DRY=1 이면 쓰지 않음
    ============================================================ */
-import { addDays, applySettings, asOrder, asPlan, BINARY_FROM, Board, withTemp, BREAD_PLUS, hitReport, hitWeekDays, type HitReport, BREAD_SET, breadVerdictOf, compareDay, dayRange, DEFAULT_MODE, FINAL_LEAD, slowBreads, SLOW_DAYS, TREND_FROM, verdictOf, type DayCompare, type PlanModeNote, floorCopy, withLiveCafe, learnWeather, makeFinal, makeWeek, nextSteps, nowKst, restep, reround, roundUnitOnly, roundUnitOrder, sameGroupBefore, weekDates, weekday, WEEK_PLAN_WEEKDAY, type OrderDoc, type PlanDoc } from "@report/core";
+import { addDays, applySettings, asOrder, asPlan, BINARY_FROM, Board, withTemp, BREAD_PLUS, hitReport, hitWeekDays, type HitReport, BREAD_SET, breadVerdictOf, compareDay, dayRange, DEFAULT_MODE, FINAL_LEAD, slowBreads, SLOW_DAYS, TREND_FROM, verdictOf, type DayCompare, type PlanModeNote, floorCopy, finalDay, isSpecialDay, specialStep, type OrderLine, withLiveCafe, learnWeather, makeFinal, makeWeek, nextSteps, nowKst, restep, reround, roundUnitOnly, roundUnitOrder, sameGroupBefore, weekDates, weekday, WEEK_PLAN_WEEKDAY, type OrderDoc, type PlanDoc } from "@report/core";
 import { midTemps } from "./midTemp";
 import { fbLogin, readFloorKey, readLive, readOrder, readPlan, writeFloor, writeOrders, writePlans } from "./firebase";
 import { readAll } from "./reports";
@@ -82,6 +82,55 @@ async function main() {
       const changed = week.items.filter((it, i) => it.qty !== doc.week!.items[i].qty);
       console.log(`칸 다시: ${d} · 바뀐 빵 ${changed.length}종 (늘림 ${changed.filter((it) => it.qty > doc.week!.items.find((x) => x.name === it.name)!.qty).length}종)`);
       if (changed.length) out.set(d, { ...doc, week });
+    }
+    await save(out);
+    return;
+  }
+
+  // 특별한 날 다시 발표 (2026-12-21 사장님 — "같은 평일로 계산하면 안 되는 거였지 · 24일부터 다시 조정해 발표 수정"):
+  //   내일 ~ 8일 뒤 특별한 날(연말 · 연초 · 평일 공휴일, breadSpecial.ts) 가운데 주간안이 있는 날 → 특별한 날 계획을 지금 실적으로 새로 세어 주간안(발표)을 바꾸고,
+  //   매니저 잠정 확정은 빵마다 큰 쪽으로 올림('특별한 날 다시 발표(자동)' — 예전 계획 기준이라), 최종 확정은 그대로. 3일 전이 지났거나 최종안이 있으면 최종안도 새로
+  //   공개 기록에는 날짜 · 빵 종류 수만
+  if (env("PLAN_SPECIAL") === "1") {
+    const at = new Date().toISOString();
+    const BY = "특별한 날 다시 발표(자동)";
+    const orders: { date: string; json: string }[] = [];
+    for (const d of dayRange(addDays(today, 1), addDays(today, 8))) {
+      if (!isSpecialDay(d)) continue;
+      const doc = await load(d);
+      if (!doc.week) {
+        console.log(`특별한 날 다시: ${d} — 주간 잠정안이 없어 건너뜀 (목요일 주간안 때 특별한 날 규칙으로 셈)`);
+        continue;
+      }
+      const sp = specialStep(board, weather, learned, today, asOf, d, at);
+      if (!sp) {
+        console.log(`특별한 날 다시: ${d} — 작년 같은 때 자료가 없어 그대로`);
+        continue;
+      }
+      sp.special = { ...sp.special!, prevTotal: doc.week.total };
+      const order = asOrder(parse(await readOrder(fb, d)));
+      let raised = 0;
+      let next = order;
+      if (order) {
+        const prov: Record<string, OrderLine> = { ...order.provisional };
+        for (const it of sp.items) {
+          const l = prov[it.name];
+          if (l && it.qty > l.qty) {
+            prov[it.name] = { qty: it.qty, by: BY, at };
+            raised++;
+          }
+        }
+        if (raised) next = { ...order, provisional: prov };
+        if (raised) orders.push({ date: d, json: JSON.stringify(next) });
+      }
+      const fin = doc.final || today >= finalDay(d) ? makeFinal(board, weather, learned, addDays(d, -3), asOf, { ...doc, week: sp }, next ?? null) : null;
+      out.set(d, { ...doc, week: sp, ...(fin ? { final: fin } : {}) });
+      console.log(`특별한 날 다시: ${d} · 작년 ${sp.special!.ly} 견줌 · 빵 ${sp.items.length}종 · 잠정 확정 올림 ${raised}종${fin ? " · 최종안도 새로" : ""}`);
+    }
+    // 확정 수량을 먼저 써야 현장 태블릿 복사본(save)에 올린 수량이 들어감
+    if (env("PLAN_DRY") !== "1" && orders.length) {
+      await writeOrders(fb, orders);
+      console.log(`잠정 확정 올림 씀: ${orders.length}일`);
     }
     await save(out);
     return;

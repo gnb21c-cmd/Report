@@ -644,6 +644,15 @@ function Confirm({ api, date, kind, who, weekDays, inner }: { api: Api; date: st
                 · 반반 규칙 — {step.binary.lastDay ? `지난 같은 요일(${Number(step.binary.lastDay.slice(5, 7))}/${Number(step.binary.lastDay.slice(8, 10))})` : "지난 같은 요일"} 판매(정가 + 할인 반)와 추세의 가운데
               </b>
             )}
+            {/* 특별한 날 — 작년 같은 때 배수 × 올해 견줄 날 수요 (2026-12-21 사장님, breadSpecial.ts) */}
+            {step.special && (
+              <b className="rain-up">
+                {" "}
+                · 특별한 날 — 작년 {Number(step.special.ly.slice(5, 7))}/{Number(step.special.ly.slice(8, 10))} 판매 {step.special.lySold}개 ÷ 작년 견줄 날 평균 {step.special.lyBaseAvg}개 = {step.special.factor.toFixed(2)}배 × 올해 견줄 날(
+                {step.special.base.map((d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`).join(" · ")}) 수요
+                {step.special.at ? ` · ${Number(step.special.at.slice(5, 7))}/${Number(step.special.at.slice(8, 10))} 다시 발표` : ""}
+              </b>
+            )}
             {/* 기온 미세 조정 — 예보 최고 28도 이상 · 15도 이하면 반반 결과 × 110% (2026-11-10 사장님) */}
             {kind !== "final" && step.temp && (
               <b className="rain-up">
