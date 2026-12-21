@@ -25,6 +25,7 @@ import {
   failOpen,
   failQty,
   validFloorKey,
+  announcedUntil,
   displayDays,
   FINAL_LEAD,
   FAIL_BY_FLOOR,
@@ -259,16 +260,19 @@ function Manager({ api, who, board, onLogout }: { api: Api; who: string; board: 
 
 const dayChip = (d: string) => `${WEEKDAY_KO[weekday(d)]} ${Number(d.slice(8, 10))}`;
 
-/** 최종 확정 — 처음엔 3일 뒤, 날짜를 골라 지난 날 · 오늘 · 내일 수량도 보고 고침 (2026-11-01 사장님 — 최종 당일 갑자기 줄일 수 있어서) */
+/** 최종 확정 — 처음엔 3일 뒤, 날짜를 골라 지난 날 · 오늘 · 내일 수량도 보고 고침 (2026-11-01 사장님 — 최종 당일 갑자기 줄일 수 있어서)
+    발표된 마지막 날(이번 주 일요일 · 목요일 아침 6시부터는 다음 주 일요일)까지 넘겨 봄 — 3일 뒤보다 먼 날은 잠정 확정 화면 (2026-12-21 사장님) */
 function FinalView({ api, today, who }: { api: Api; today: string; who: string }) {
   const last = addDays(today, FINAL_LEAD);
+  const until = announcedUntil(nowKst());
   const [date, setDate] = useState(last);
-  const go = (d: string) => setDate(d > last ? last : d);
+  const go = (d: string) => setDate(d > until ? until : d);
   const quick: [string, string][] = [
     [addDays(today, -1), "어제"],
     [today, "오늘"],
     [addDays(today, 1), "내일"],
     [last, "3일 뒤"],
+    ...(until > last ? ([[until, "일요일"]] as [string, string][]) : []),
   ];
   return (
     <main className="content">
@@ -276,12 +280,12 @@ function FinalView({ api, today, who }: { api: Api; today: string; who: string }
         <button className="ghost small" onClick={() => go(addDays(date, -1))} aria-label="전날">
           ‹
         </button>
-        <input type="date" className="day-pick" value={date} max={last} onChange={(e) => e.target.value && go(e.target.value)} aria-label="날짜 고르기" />
-        <button className="ghost small" onClick={() => go(addDays(date, 1))} disabled={date >= last} aria-label="다음 날">
+        <input type="date" className="day-pick" value={date} max={until} onChange={(e) => e.target.value && go(e.target.value)} aria-label="날짜 고르기" />
+        <button className="ghost small" onClick={() => go(addDays(date, 1))} disabled={date >= until} aria-label="다음 날">
           ›
         </button>
       </div>
-      <div className="chips four">
+      <div className={`chips ${quick.length > 4 ? "five" : "four"}`}>
         {quick.map(([d, label]) => (
           <button key={label} className={d === date ? "on" : ""} onClick={() => go(d)}>
             {label} {Number(d.slice(8, 10))}
@@ -289,7 +293,18 @@ function FinalView({ api, today, who }: { api: Api; today: string; who: string }
         ))}
       </div>
       {/* 생산한 날(그날 아침 6시 뒤 · 지난 날)은 생산 수량을 바꾸지 않고 폐기(생산실패) · 추가 수량을 적음 (2026-11-04 · 12-13 사장님 — 11-01 에 만든 '생산한 날 수량 바꾸기'를 바꿈) */}
-      {productionStarted(date, nowKst()) ? <FailEntry key={date} api={api} date={date} who={who} /> : <Confirm key={date} api={api} date={date} kind="final" who={who} inner />}
+      {date > last ? (
+        <>
+          <p className="muted small">
+            {shortLabel(date)} 은 아직 잠정입니다 — 최종안은 {shortLabel(addDays(date, -FINAL_LEAD))} 15시에 나오고, 그 전까지 잠정 확정을 고칠 수 있습니다.
+          </p>
+          <Confirm key={date} api={api} date={date} kind="provisional" who={who} inner />
+        </>
+      ) : productionStarted(date, nowKst()) ? (
+        <FailEntry key={date} api={api} date={date} who={who} />
+      ) : (
+        <Confirm key={date} api={api} date={date} kind="final" who={who} inner />
+      )}
     </main>
   );
 }
@@ -960,8 +975,8 @@ function OrderList({ rows, date, big }: { rows: OrderRow[]; date: string; big: b
    생산실패 = 첫 칸 날에 매니저가 적은 생산 실패 수량 (2026-11-04 사장님 — 4 · 5일 뒤 칸은 빼고 이 칸을 넣음) */
 /** 태블릿 칸 — 고른 날 · 다음 날 · 3일 뒤 (칸 이름 · 최종 여부는 오늘 기준: floorLabel · floorFinal) */
 const FLOOR_COLS = [0, 1, 2];
-/** 앞으로는 3일 뒤(최종안이 나온 날)까지 넘김 */
-const FLOOR_AHEAD = FINAL_LEAD;
+/** 앞으로는 발표된 마지막 날(이번 주 일요일 · 목요일 아침 6시부터 다음 주 일요일)이 마지막 칸에 올 때까지 넘김 — 적어도 3일 뒤 (2026-12-21 사장님) */
+const floorAhead = (today: string) => Math.max(FINAL_LEAD, Math.round((Date.parse(announcedUntil(nowKst())) - Date.parse(today)) / 864e5) - (FLOOR_COLS.length - 1));
 
 function Floor({ api, onBack }: { api: Api; onBack?: () => void }) {
   const [tick, setTick] = useState(0);
@@ -1018,7 +1033,7 @@ function Floor({ api, onBack }: { api: Api; onBack?: () => void }) {
         ) : (
           <b>오늘</b>
         )}
-        <button className="ghost" onClick={() => setShift(shift + 1)} disabled={shift >= FLOOR_AHEAD} aria-label="다음 날">
+        <button className="ghost" onClick={() => setShift(shift + 1)} disabled={shift >= floorAhead(d0)} aria-label="다음 날">
           다음 날 ›
         </button>
       </div>

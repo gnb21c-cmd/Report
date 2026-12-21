@@ -15,6 +15,7 @@
 import { breadSold, isDiscontinued } from "./breadNames";
 import { addDays, dayRange, weekday } from "./dates";
 import { dayKind } from "./forecast";
+import { spanSkip } from "./breadSpecial";
 import type { Board } from "./metrics";
 import { NOT_BREAD } from "./rules";
 import type { WeatherMap } from "./weather";
@@ -61,7 +62,8 @@ const totalOn = (board: Board, d: string) => [...soldOn(board, d, "9999-12-31").
 export function trendPastDays(board: Board, date: string, asOf: string): string[] {
   const out: string[] = [];
   for (let d = addDays(date, -7); out.length < TREND_WEEKS && d > addDays(date, -7 * (TREND_WEEKS + 8)); d = addDays(d, -7)) {
-    if (d <= asOf && isHol(d) === isHol(date) && totalOn(board, d) > 0) out.push(d);
+    // 연말 · 연초 특별 기간 날은 그 밖 날의 지난 같은 요일에서 건너뜀 (2026-12-21 — breadSpecial.ts spanSkip)
+    if (d <= asOf && isHol(d) === isHol(date) && !spanSkip(date, d) && totalOn(board, d) > 0) out.push(d);
   }
   return out;
 }
@@ -83,7 +85,7 @@ export function lyTrendLine(board: Board, date: string, today: string): TrendLin
   const pts: [number, number][] = [];
   for (let k = -TREND_LY_DAYS; k <= TREND_LY_DAYS; k++) {
     const d = addDays(center, k);
-    if (weekday(d) !== weekday(date) || isHol(d) !== isHol(date)) continue;
+    if (weekday(d) !== weekday(date) || isHol(d) !== isHol(date) || spanSkip(date, d)) continue;
     const t = totalOn(board, d);
     if (t > 0) pts.push([k, t]);
   }
