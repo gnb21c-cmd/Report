@@ -49,6 +49,10 @@ on:
         description: "오늘 센 주간 잠정안을 새 규칙으로 다시 셈 (목요일 · 주간 잠정안만과 함께, 매니저 잠정 확정은 그대로 — 2026-11-05)"
         type: boolean
         default: false
+      special:
+        description: "특별한 날 다시 발표 — 내일 ~ 8일 뒤 연말 · 연초 · 평일 공휴일을 작년 같은 때 배수로 다시 세어 발표 · 잠정 확정은 빵마다 큰 쪽 (2026-12-21)"
+        type: boolean
+        default: false
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -76,6 +80,7 @@ jobs:
           PLAN_DRY: ${{ steps.when.outputs.dry }}
           PLAN_RESTEP: ${{ inputs.restep == true && '1' || '' }}
           PLAN_REROUND: ${{ inputs.reround == true && '1' || '' }}
+          PLAN_SPECIAL: ${{ inputs.special == true && '1' || '' }}
           PLAN_UNIT_FIX: ${{ inputs.unitfix == true && '1' || '' }}
           PLAN_REWEEK: ${{ inputs.reweek == true && '1' || '' }}
           # 목요일 새벽 예약(UTC 수요일, '* * 3'으로 끝남) · 직접 실행의 '주간 잠정안만' → 주간안만 셈

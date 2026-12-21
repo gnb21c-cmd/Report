@@ -16,6 +16,7 @@ import { breadKey, breadLabel, breadNameOn, breadNewName, breadSold, isDiscontin
 import { addDays, dayRange, weekday, WEEKDAY_KO } from "./dates";
 import { BINARY_FROM, demandOn, halfway, tempUpOf, type HitReport, type MidTemp } from "./breadBinary";
 import { NEW_BREAD_MANUAL_DAYS, TREND_FROM, trendDay, trendPastDays, trendTrust, type Trust } from "./breadTrend";
+import { isSpecialDay, specialBase, specialFactor, type SpecialFactor } from "./breadSpecial";
 import { bandRange, breadPlan, dayKind, forecastVisitors, weeklyOutlook, withinBand, type DayKind, type Learned } from "./forecast";
 import type { Board } from "./metrics";
 import { NOT_BREAD } from "./rules";
@@ -165,6 +166,16 @@ export interface PlanStep {
   binary?: { lastDay: string | null };
   /** 기온 미세 조정 (11-16 계획부터, 주간안만) */
   temp?: TempNote;
+  /** 특별한 날 (2026-12-24 부터 — 연말 · 연초 · 평일 공휴일, breadSpecial.ts): 작년 같은 때 배수 × 올해 견줄 날 수요
+      at = 발표를 다시 한 때 (그 전에 한 잠정 확정은 예전 계획 기준) · prevTotal = 다시 하기 전 발표 합계 */
+  special?: SpecialNote;
+}
+
+export interface SpecialNote extends SpecialFactor {
+  /** 올해 견줄 날 (그 수요 평균 × 배수) */
+  base: string[];
+  at?: string;
+  prevTotal?: number;
 }
 
 export interface Outlook {
@@ -568,10 +579,39 @@ function newBreadEstimate(board: Board, date: string, asOf: string, name: string
   return kind == null ? 0 : Math.round(kind * ratio);
 }
 
+/** 특별한 날 계획 (2026-12-21 사장님 — breadSpecial.ts): 빵마다 올해 견줄 날 수요 평균 × 작년 배수 → 올림 → 만드는 단위
+    견줄 날에 판매가 없는 빵은 매니저 기입(0) · 아직 안 팔린 포스 빵도 매니저 기입 · 기온 × 110% 는 겹쳐 곱하지 않음. 특별한 날이 아니거나 작년 자료가 없으면 null */
+export function specialStep(board: Board, weather: WeatherMap, learned: Learned, madeOn: string, asOf: string, date: string, at?: string): PlanStep | null {
+  if (!isSpecialDay(date)) return null;
+  const f = specialFactor(board, date);
+  if (!f) return null;
+  const s = specialBase(board, date, asOf);
+  if (s.base.length < 2) return null;
+  const items: PlanItem[] = s.rows.map((r) =>
+    r.base > 0 ? { name: r.name, qty: snapUnit(r.name, Math.ceil(r.base * f.factor - 1e-9), undefined, undefined, date), base: Math.round(r.base * f.factor) } : { name: r.name, qty: 0, manual: true },
+  );
+  const have = new Set(items.map((i) => breadKey(breadNewName(i.name))));
+  for (const n of POS_NEW_BREADS) if (!have.has(breadKey(n))) items.push({ name: n, qty: 0, manual: true });
+  const v = forecastVisitors(board, weather, asOf, date, learned);
+  return {
+    madeOn,
+    asOf,
+    kind: v.kind,
+    visitors: v.value,
+    weather: v.weather.cls,
+    items,
+    total: items.reduce((a, b) => a + b.qty, 0),
+    special: { ...f, base: s.base, ...(at ? { at } : {}) },
+  };
+}
+
 /** 반반 규칙 주간안 (11-16 계획부터, 2026-11-10 사장님 — breadBinary.ts)
     빵마다 발표 = 반올림((지난 같은 요일 판매 + 추세) ÷ 2) → 만드는 단위. 하루 목표 · 빵별 더하기 · 정한 수량 · 할인 많은 빵 줄이기 · 두 계획 없음
     새 빵 어림 · 매니저 기입 · 아직 안 팔린 포스 빵 · 단종은 예전 그대로 */
 function binaryStep(board: Board, weather: WeatherMap, learned: Learned, madeOn: string, asOf: string, date: string, temps?: Readonly<Record<string, MidTemp>>): PlanStep {
+  // 특별한 날(연말 · 연초 · 평일 공휴일)은 같은 요일 반반 대신 작년 같은 때 배수 (2026-12-21 사장님, breadSpecial.ts) — 작년 자료가 없으면 반반 그대로
+  const sp = specialStep(board, weather, learned, madeOn, asOf, date);
+  if (sp) return sp;
   const v = forecastVisitors(board, weather, asOf, date, learned);
   const t = trendDay(board, asOf, madeOn, date);
   const lastDay = t.past[0] ?? null;
@@ -809,6 +849,21 @@ export function makeFinal(board: Board, weather: WeatherMap, learned: Learned, t
 function holdFinal(board: Board, weather: WeatherMap, learned: Learned, today: string, asOf: string, date: string, week: PlanStep, order: OrderDoc | null): PlanStep {
   const v = forecastVisitors(board, weather, asOf, date, learned);
   const prov = order?.provisional || {};
+  // 특별한 날 (2026-12-21 사장님) — 주간안이 예전 규칙(같은 요일 반반)으로 나갔으면 특별한 날 계획을 지금 세고,
+  // 발표를 다시 하기 전(special.at 전)에 한 잠정 확정도 예전 계획 기준이라 빵마다 큰 쪽. 특별한 날 주간안에 맞춰 한 잠정 확정은 그대로
+  const sp = isSpecialDay(date) ? (week.special ? week : specialStep(board, weather, learned, today, asOf, date)) : null;
+  if (sp) {
+    const at = week.special ? week.special.at : undefined;
+    const fresh = (l: OrderLine | undefined) => !!l && !!week.special && (!at || (l.at || "") >= at);
+    const items: PlanItem[] = sp.items
+      .map((it) => {
+        const l = prov[it.name];
+        const qty = l ? (fresh(l) ? l.qty : Math.max(l.qty, it.qty)) : it.qty;
+        return { name: it.name, qty, ...(it.base != null ? { base: it.base } : {}), ...(it.manual && !l ? { manual: true } : {}) };
+      })
+      .filter((i) => i.qty > 0 || i.manual);
+    return { madeOn: today, asOf, kind: v.kind, visitors: v.value, weather: v.weather.cls, items, total: items.reduce((a, b) => a + b.qty, 0), special: sp.special };
+  }
   const items: PlanItem[] = week.items
     .map((it) => ({ name: it.name, qty: prov[it.name]?.qty ?? it.qty, ...(it.base != null ? { base: it.base } : {}), ...(it.manual ? { manual: true } : {}) }))
     .filter((i) => i.qty > 0 || i.manual);
