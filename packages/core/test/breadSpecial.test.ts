@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  announcedUntil,
   Board,
+  trendPastDays,
   DEFAULT_LEARNED,
   dayRange,
   isDiscontinued,
@@ -91,7 +93,7 @@ for (const d of dayRange("2026-10-20", "2026-12-20")) {
 const board = new Board(reports);
 
 describe("특별한 날 — 어느 날 · 작년 어느 날과 견주나", () => {
-  it("연말 · 연초(12-24 ~ 1-2) · 평일 공휴일만 · 12-24 부터", () => {
+  it("연말 · 연초(12-24 ~ 1-17 — 작년 1월 둘째 주까지 늘었음) · 평일 공휴일만 · 12-24 부터", () => {
     expect(
       [
         "2026-12-23",
@@ -101,9 +103,11 @@ describe("특별한 날 — 어느 날 · 작년 어느 날과 견주나", () =>
         "2026-12-31",
         "2027-01-02",
         "2027-01-03",
+        "2027-01-17",
+        "2027-01-18",
         "2027-03-01",
       ].map(isSpecialDay),
-    ).toEqual([false, true, true, true, true, true, false, true]);
+    ).toEqual([false, true, true, true, true, true, true, true, false, true]);
     expect(isSpecialDay("2025-12-24")).toBe(false); // 규칙 전 (지난 계획은 그대로)
   });
   it("날짜가 정해진 날은 작년 같은 날짜 · 기간 안 보통 날은 364일 전(같은 요일) · 그 날이 날짜가 정해진 날이면 같은 날짜 · 음력 휴일은 같은 이름", () => {
@@ -239,5 +243,48 @@ describe("옥수수찰빵 · 명란소금빵 · 수수부꾸미는 단종이 아
       expect(isDiscontinued(n, "2026-12-25")).toBe(false);
     const st = specialStep(board, {}, DEFAULT_LEARNED, "2026-12-21", "2026-12-20", "2026-12-25")!;
     expect(st.items.find((i) => i.name === "명란소금빵")?.qty).toBe(24); // 주말 20 × 1.2
+  });
+});
+
+describe("기간이 끝난 뒤 보통 날 — 반반 · 추세에서 특별 기간 날을 건너뜀 (2026-12-21 '놓친 곳 확인')", () => {
+  // 월요일마다 판매 — 특별 기간(12-28 · 1-4 · 1-11)은 크게 늘었음
+  const mondays: DayReport[] = [
+    "2026-11-30",
+    "2026-12-07",
+    "2026-12-14",
+    "2026-12-21",
+    "2026-12-28",
+    "2027-01-04",
+    "2027-01-11",
+    "2027-01-18",
+  ].map((d) => day(d, [["소금빵", d >= "2026-12-24" && d <= "2027-01-17" ? 60 : 30]]));
+  const last: DayReport[] = ["2025-12-29", "2026-01-05", "2026-01-12", "2026-01-19"].map((d) =>
+    day(d, [["소금빵", 30]]),
+  );
+  const b = new Board([...mondays, ...last]);
+  it("1-25(월) 지난 같은 요일 = 1-18 · 12-21 · 12-14 · 12-07 (12-28 · 1-4 · 1-11 건너뜀)", () => {
+    expect(trendPastDays(b, "2027-01-25", "2027-01-24")).toEqual([
+      "2027-01-18",
+      "2026-12-21",
+      "2026-12-14",
+      "2026-12-07",
+    ]);
+  });
+  it("규칙 전 날(2026-01-19)은 예전 그대로 — 건너뛰지 않음", () => {
+    expect(trendPastDays(b, "2026-01-26", "2026-01-25")).toEqual([
+      "2026-01-19",
+      "2026-01-12",
+      "2026-01-05",
+      "2025-12-29",
+    ]);
+  });
+});
+
+describe("발표된 마지막 날 (2026-12-21 사장님 — 매주 목요일에 다음 주 1주치)", () => {
+  it("목요일 아침 6시 전까지는 이번 주 일요일 · 그 뒤는 다음 주 일요일", () => {
+    expect(announcedUntil({ date: "2026-12-21", time: "16:00" })).toBe("2026-12-27");
+    expect(announcedUntil({ date: "2026-12-24", time: "05:59" })).toBe("2026-12-27");
+    expect(announcedUntil({ date: "2026-12-24", time: "06:00" })).toBe("2027-01-03");
+    expect(announcedUntil({ date: "2026-12-27", time: "20:00" })).toBe("2027-01-03");
   });
 });

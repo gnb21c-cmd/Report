@@ -287,6 +287,15 @@ export const finalDay = (date: string) => addDays(date, -FINAL_LEAD);
 type Now = { date: string; time: string };
 const passed = (now: Now, day: string) => now.date > day || (now.date === day && now.time >= CONFIRM_DEADLINE);
 
+/** 발표된 마지막 날 (2026-12-21 사장님 "매주 목요일에 다음 주 1주치가 보여야 함") — 이번 주 목요일 아침 6시(주간안이 보이는 때)부터는 다음 주 일요일,
+    그 전에는 이번 주 일요일 (지난 목요일에 발표한 주). 매니저 앱 날짜별 화면 · 현장 명령서가 여기까지 넘겨 봄 */
+export function announcedUntil(now: Now): string {
+  const mon = addDays(now.date, -((weekday(now.date) + 6) % 7));
+  const thu = addDays(mon, 3);
+  const open = now.date > thu || (now.date === thu && now.time >= WEEK_PLAN_TIME);
+  return addDays(mon, open ? 13 : 6);
+}
+
 /** 현장 태블릿이 보여 줄 두 날 — 아침 6시 전에는 아직 어제 */
 export function displayDays(now: Now): [string, string] {
   const today = now.time < DAY_START ? addDays(now.date, -1) : now.date;
@@ -744,6 +753,12 @@ export function trendOutlook(board: Board, asOf: string, today: string, start: s
     // 하루 목표(11-09 계획부터) + 더하기 빵 — 목표가 없는 날은 추세 그대로
     const plusSum = Object.values(BREAD_PLUS).reduce((a, b) => a + b, 0);
     const tot = (d: string) => {
+      // 특별한 날(연말 · 연초 · 평일 공휴일)은 작년 같은 때 배수 × 올해 견줄 날 수요 — 전망도 계획과 같게 (2026-12-21 '놓친 곳 확인')
+      const sf = isSpecialDay(d) ? specialFactor(board, d) : null;
+      if (sf) {
+        const sb = specialBase(board, d, asOf);
+        if (sb.base.length >= 2) return sb.rows.reduce((a, r) => a + r.base, 0) * sf.factor;
+      }
       const target = dayTarget(d);
       if (target != null) return target + plusSum;
       const t = trendDay(board, asOf, today, d).items.reduce((a, i) => a + i.raw, 0);
