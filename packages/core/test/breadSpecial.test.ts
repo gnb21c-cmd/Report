@@ -65,7 +65,8 @@ for (const d of dayRange("2025-10-20", "2025-12-31")) {
     ]),
   );
 }
-// 올해 — 목요일 소금빵 20 · 단팥빵 10(할인 2) / 주말 80 · 40 / 그 밖 평일 15 · 8, 명란소금빵은 12-21 까지 팔다 단종
+// 올해 — 목요일 소금빵 20 · 단팥빵 10(할인 2) / 주말 80 · 40 / 그 밖 평일 15 · 8 · 피칸무화과베이글(11-30 단종)이 판매 자료에 남아 있어도 뺌
+// · 명란소금빵은 10-25 부터 판 빵 (예전 규칙은 성탄을 10-09 하루와 견줘 이 빵이 빠졌음)
 for (const d of dayRange("2026-10-20", "2026-12-20")) {
   const w = new Date(`${d}T00:00:00Z`).getUTCDay();
   const weekend = w === 0 || w === 6;
@@ -83,7 +84,8 @@ for (const d of dayRange("2026-10-20", "2026-12-20")) {
           ["소금빵", 15],
           ["단팥빵", 8],
         ];
-  if (d >= "2026-12-07") bread.push(["명란소금빵", 6]);
+  if (d >= "2026-12-07") bread.push(["피칸무화과베이글", 6]);
+  if (d >= "2026-10-25") bread.push(["명란소금빵", weekend ? 20 : 6]);
   reports.push(day(d, bread, w === 4 && !weekend ? { 단팥빵: 2 } : {}));
 }
 const board = new Board(reports);
@@ -146,7 +148,7 @@ describe("특별한 날 계획 — 빵마다 올해 견줄 날 수요 × 작년 
       소금빵: 30,
       단팥빵: 14,
     });
-    expect(st.items.some((i) => i.name === "명란소금빵")).toBe(false);
+    expect(st.items.some((i) => i.name === "피칸무화과베이글")).toBe(false);
     expect(st.special).toMatchObject({
       ly: "2025-12-24",
       lySold: 300,
@@ -231,11 +233,11 @@ describe("특별한 날 최종안 — 예전 규칙으로 나간 주간안 · �
   });
 });
 
-describe("판매 중단 (2026-12-21 사장님) — 옥수수찰빵 · 명란소금빵 · 수수부꾸미", () => {
-  it("12-21 까지 만들고 12-22 부터 뺌", () => {
-    for (const n of ["옥수수찰빵(3EA)", "명란소금빵", "흑미로만든수수부꾸미"]) {
-      expect(isDiscontinued(n, "2026-12-21")).toBe(false);
-      expect(isDiscontinued(n, "2026-12-22")).toBe(true);
-    }
+describe("옥수수찰빵 · 명란소금빵 · 수수부꾸미는 단종이 아님 (2026-12-21 사장님 — '빠져 있다'를 오해해 한때 단종으로 넣었다 되돌림)", () => {
+  it("12-22 뒤에도 단종 아님 · 성탄 계획에 10-09 뒤에 나온 빵(명란소금빵)도 들어감", () => {
+    for (const n of ["옥수수찰빵(3EA)", "명란소금빵", "흑미로만든수수부꾸미"])
+      expect(isDiscontinued(n, "2026-12-25")).toBe(false);
+    const st = specialStep(board, {}, DEFAULT_LEARNED, "2026-12-21", "2026-12-20", "2026-12-25")!;
+    expect(st.items.find((i) => i.name === "명란소금빵")?.qty).toBe(24); // 주말 20 × 1.2
   });
 });

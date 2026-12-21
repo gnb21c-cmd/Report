@@ -89,7 +89,7 @@ async function main() {
 
   // 특별한 날 다시 발표 (2026-12-21 사장님 — "같은 평일로 계산하면 안 되는 거였지 · 24일부터 다시 조정해 발표 수정"):
   //   내일 ~ 8일 뒤 특별한 날(연말 · 연초 · 평일 공휴일, breadSpecial.ts) 가운데 주간안이 있는 날 → 특별한 날 계획을 지금 실적으로 새로 세어 주간안(발표)을 바꾸고,
-  //   매니저 잠정 확정은 빵마다 큰 쪽으로 올림('특별한 날 다시 발표(자동)' — 예전 계획 기준이라), 최종 확정은 그대로. 3일 전이 지났거나 최종안이 있으면 최종안도 새로
+  //   매니저 잠정 확정은 빵마다 큰 쪽으로 올림 · 없던 빵은 넣음('특별한 날 다시 발표(자동)' — 예전 계획 기준이라), 최종 확정은 그대로. 3일 전이 지났거나 최종안이 있으면 최종안도 새로
   //   공개 기록에는 날짜 · 빵 종류 수만
   if (env("PLAN_SPECIAL") === "1") {
     const at = new Date().toISOString();
@@ -113,9 +113,10 @@ async function main() {
       let next = order;
       if (order) {
         const prov: Record<string, OrderLine> = { ...order.provisional };
+        // 잠정 확정에 없던 빵(예전 규칙에서 빠진 빵 — 25일 옥수수찰빵 · 명란소금빵 · 수수부꾸미)도 새 수량으로 넣음 (매니저 기입 빵은 그대로)
         for (const it of sp.items) {
           const l = prov[it.name];
-          if (l && it.qty > l.qty) {
+          if (it.qty > 0 && (!l || it.qty > l.qty)) {
             prov[it.name] = { qty: it.qty, by: BY, at };
             raised++;
           }
@@ -125,7 +126,7 @@ async function main() {
       }
       const fin = doc.final || today >= finalDay(d) ? makeFinal(board, weather, learned, addDays(d, -3), asOf, { ...doc, week: sp }, next ?? null) : null;
       out.set(d, { ...doc, week: sp, ...(fin ? { final: fin } : {}) });
-      console.log(`특별한 날 다시: ${d} · 작년 ${sp.special!.ly} 견줌 · 빵 ${sp.items.length}종 · 잠정 확정 올림 ${raised}종${fin ? " · 최종안도 새로" : ""}`);
+      console.log(`특별한 날 다시: ${d} · 작년 ${sp.special!.ly} 견줌 · 빵 ${sp.items.length}종 · 잠정 확정 올림 · 넣음 ${raised}종${fin ? " · 최종안도 새로" : ""}`);
     }
     // 확정 수량을 먼저 써야 현장 태블릿 복사본(save)에 올린 수량이 들어감
     if (env("PLAN_DRY") !== "1" && orders.length) {
