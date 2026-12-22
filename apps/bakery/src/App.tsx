@@ -665,6 +665,9 @@ function Confirm({ api, date, kind, who, weekDays, inner }: { api: Api; date: st
                 {" "}
                 · 특별한 날 — 작년 {Number(step.special.ly.slice(5, 7))}/{Number(step.special.ly.slice(8, 10))} 판매 {step.special.lySold}개 ÷ 작년 견줄 날 평균 {step.special.lyBaseAvg}개 = {step.special.factor.toFixed(2)}배 × 올해 견줄 날(
                 {step.special.base.map((d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`).join(" · ")}) 수요
+                {step.special.adj
+                  ? ` · 방학 보정 × ${step.special.adj.k.toFixed(2)} (성탄 전 한 주 평일 손님 올해 ${step.special.adj.ty.toFixed(2)}배 · 작년 ${step.special.adj.ly.toFixed(2)}배)`
+                  : ""}
                 {step.special.at ? ` · ${Number(step.special.at.slice(5, 7))}/${Number(step.special.at.slice(8, 10))} 다시 발표` : ""}
               </b>
             )}
