@@ -143,3 +143,64 @@ export function specialBase(
 export function spanSkip(date: string, d: string): boolean {
   return date >= SPECIAL_FROM && !inSpecialSpan(date) && inSpecialSpan(d);
 }
+
+/* ---------- 방학 보정 (2026-12-21 사장님 '보정 넣기' — 12월 마지막 주 · 1월 1 ~ 2주는 방학) ----------
+   작년 연말 평일 급증(12-29 ~ 31 · 1월 초 평일 2 ~ 3배)은 키즈 손님(겨울방학) 때문 — 올해 방학 흐름이 작년과 다르면 평일 배수가 어긋남.
+   성탄 전 마지막 한 주 평일(12-17 ~ 12-23, 공휴일 빼고)의 손님 증가(음료 잔 수 ÷ 같은 요일 4번 평균 — 빵 매진 · 식사 메뉴 변화와 상관없는 값)를
+   올해 · 작년 견줘, 특별 기간 평일(공휴일 · 이브 · 성탄 빼고 — 주말 · 성탄 · 1-1 은 방학과 상관이 적음) 배수에 곱함:
+     보정 = 올해 증가 ÷ 작년 증가 (0.7 ~ 1.2 안으로) · 올해 그 주 실적이 아직 없으면(목요일 전 계획) 보정 없음 */
+export const VACATION_ADJ_RANGE: Readonly<[number, number]> = [0.7, 1.2];
+const RAMP_DAYS = 7;
+/** 그 날이 속한 연말 · 연초 기간의 첫날 (12-24) */
+export function seasonStart(date: string): string {
+  const y = Number(date.slice(0, 4));
+  return mmdd(date) >= SPECIAL_SPAN.from ? `${y}-${SPECIAL_SPAN.from}` : `${y - 1}-${SPECIAL_SPAN.from}`;
+}
+/** 성탄 전 마지막 한 주 평일 손님 증가 — 음료 잔 수 ÷ 같은 요일 4번 평균의 평균 (asOf 까지, 날이 없으면 null) */
+export function rampLift(board: Board, start: string, asOf: string): { lift: number; days: string[] } | null {
+  const days: string[] = [];
+  const lifts: number[] = [];
+  for (const d of dayRange(addDays(start, -RAMP_DAYS), addDays(start, -1))) {
+    if (d > asOf || restLike(d) || !board.report(d)?.cafe) continue;
+    const base = specialBaseDays(board, d, addDays(d, -1));
+    const avg = base.length ? base.reduce((a, x) => a + board.day(x).cups, 0) / base.length : 0;
+    const cups = board.day(d).cups;
+    if (!(avg > 0) || !(cups > 0)) continue;
+    days.push(d);
+    lifts.push(cups / avg);
+  }
+  return days.length ? { lift: lifts.reduce((a, b) => a + b, 0) / lifts.length, days } : null;
+}
+export interface VacationAdj {
+  /** 곱한 보정 (0.7 ~ 1.2) */
+  k: number;
+  /** 올해 · 작년 성탄 전 한 주 평일 손님 증가 · 쓴 날 */
+  ty: number;
+  ly: number;
+  tyDays: string[];
+}
+/** 방학 보정을 받는 날 — 특별 기간 평일 (공휴일 · 이브 · 성탄 빼고) */
+export const vacationDay = (d: string): boolean =>
+  d >= SPECIAL_FROM && inSpecialSpan(d) && !restLike(d) && !["12-24", "12-25"].includes(mmdd(d));
+/** 방학 보정 — 받는 날이 아니거나 올해 · 작년 성탄 전 한 주 실적이 없으면 null */
+export function vacationAdj(board: Board, date: string, asOf: string): VacationAdj | null {
+  if (!vacationDay(date)) return null;
+  const start = seasonStart(date);
+  const ty = rampLift(board, start, asOf);
+  const lyStart = `${Number(start.slice(0, 4)) - 1}-${SPECIAL_SPAN.from}`;
+  const ly = rampLift(board, lyStart, addDays(lyStart, -1));
+  if (!ty || !ly || !(ly.lift > 0)) return null;
+  const [lo, hi] = VACATION_ADJ_RANGE;
+  return { k: Math.min(hi, Math.max(lo, ty.lift / ly.lift)), ty: ty.lift, ly: ly.lift, tyDays: ty.days };
+}
+/** 계획에 쓰는 배수 = 작년 배수 × 방학 보정 (특별 기간 평일만) — 작년 자료가 없으면 null */
+export function specialPlanFactor(
+  board: Board,
+  date: string,
+  asOf: string,
+): (SpecialFactor & { raw: number; adj?: VacationAdj }) | null {
+  const f = specialFactor(board, date);
+  if (!f) return null;
+  const adj = vacationAdj(board, date, asOf);
+  return { ...f, raw: f.factor, factor: f.factor * (adj?.k ?? 1), ...(adj ? { adj } : {}) };
+}

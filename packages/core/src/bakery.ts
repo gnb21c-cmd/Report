@@ -16,7 +16,7 @@ import { breadKey, breadLabel, breadNameOn, breadNewName, breadSold, isDiscontin
 import { addDays, dayRange, weekday, WEEKDAY_KO } from "./dates";
 import { BINARY_FROM, demandOn, halfway, tempUpOf, type HitReport, type MidTemp } from "./breadBinary";
 import { NEW_BREAD_MANUAL_DAYS, TREND_FROM, trendDay, trendPastDays, trendTrust, type Trust } from "./breadTrend";
-import { isSpecialDay, specialBase, specialFactor, type SpecialFactor } from "./breadSpecial";
+import { isSpecialDay, specialBase, specialPlanFactor, type SpecialFactor, type VacationAdj } from "./breadSpecial";
 import { bandRange, breadPlan, dayKind, forecastVisitors, weeklyOutlook, withinBand, type DayKind, type Learned } from "./forecast";
 import type { Board } from "./metrics";
 import { NOT_BREAD } from "./rules";
@@ -174,6 +174,9 @@ export interface PlanStep {
 export interface SpecialNote extends SpecialFactor {
   /** 올해 견줄 날 (그 수요 평균 × 배수) */
   base: string[];
+  /** 방학 보정 전 작년 배수 · 방학 보정 (특별 기간 평일만 — breadSpecial.ts vacationAdj, 2026-12-21) — factor = raw × adj.k */
+  raw?: number;
+  adj?: VacationAdj;
   at?: string;
   prevTotal?: number;
 }
@@ -592,7 +595,7 @@ function newBreadEstimate(board: Board, date: string, asOf: string, name: string
     견줄 날에 판매가 없는 빵은 매니저 기입(0) · 아직 안 팔린 포스 빵도 매니저 기입 · 기온 × 110% 는 겹쳐 곱하지 않음. 특별한 날이 아니거나 작년 자료가 없으면 null */
 export function specialStep(board: Board, weather: WeatherMap, learned: Learned, madeOn: string, asOf: string, date: string, at?: string): PlanStep | null {
   if (!isSpecialDay(date)) return null;
-  const f = specialFactor(board, date);
+  const f = specialPlanFactor(board, date, asOf);
   if (!f) return null;
   const s = specialBase(board, date, asOf);
   if (s.base.length < 2) return null;
@@ -754,7 +757,7 @@ export function trendOutlook(board: Board, asOf: string, today: string, start: s
     const plusSum = Object.values(BREAD_PLUS).reduce((a, b) => a + b, 0);
     const tot = (d: string) => {
       // 특별한 날(연말 · 연초 · 평일 공휴일)은 작년 같은 때 배수 × 올해 견줄 날 수요 — 전망도 계획과 같게 (2026-12-21 '놓친 곳 확인')
-      const sf = isSpecialDay(d) ? specialFactor(board, d) : null;
+      const sf = isSpecialDay(d) ? specialPlanFactor(board, d, asOf) : null;
       if (sf) {
         const sb = specialBase(board, d, asOf);
         if (sb.base.length >= 2) return sb.rows.reduce((a, r) => a + r.base, 0) * sf.factor;

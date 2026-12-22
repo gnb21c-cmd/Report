@@ -13,6 +13,7 @@ import {
   specialFactor,
   specialLastYear,
   specialStep,
+  vacationAdj,
   type DayReport,
   type OrderDoc,
   type PlanDoc,
@@ -22,7 +23,12 @@ import {
 /* 2026-12-21 사장님 — "당연히 같은 평일로 계산하면 안 되는 거였지": 연말 · 연초(12-24 ~ 1-2)와 평일 공휴일은
    작년 같은 때 배수 × 올해 견줄 날 수요 (breadSpecial.ts). 숫자는 모두 지어낸 것 */
 const H = () => Array.from({ length: 12 }, () => 0);
-function day(date: string, bread: [string, number][], half: Record<string, number> = {}): DayReport {
+function day(
+  date: string,
+  bread: [string, number][],
+  half: Record<string, number> = {},
+  cups = 100,
+): DayReport {
   const cafe: StorePart = {
     v: 1,
     store: "cafe",
@@ -33,7 +39,7 @@ function day(date: string, bread: [string, number][], half: Record<string, numbe
     posNet: 0,
     voucher: 0,
     sectors: { 바리스타: 0, 베이커리: 0, 키친: 0, 기타: 0 },
-    cups: 100,
+    cups,
     teams: 0,
     teamSizes: [0, 0, 0, 0, 0, 0],
     hourly: { sectors: { 바리스타: H(), 베이커리: H(), 키친: H(), 기타: H() }, cups: H(), teams: H() },
@@ -286,5 +292,40 @@ describe("발표된 마지막 날 (2026-12-21 사장님 — 매주 목요일에 
     expect(announcedUntil({ date: "2026-12-24", time: "05:59" })).toBe("2026-12-27");
     expect(announcedUntil({ date: "2026-12-24", time: "06:00" })).toBe("2027-01-03");
     expect(announcedUntil({ date: "2026-12-27", time: "20:00" })).toBe("2027-01-03");
+  });
+});
+
+describe("방학 보정 (2026-12-21 사장님 — 12월 마지막 주 · 1월 1 ~ 2주는 방학)", () => {
+  // 작년: 성탄 전 한 주 평일 손님(음료 잔) 1.2배 · 12-29(월) 빵 200 (다른 월요일 100 → 2배)
+  // 올해: 성탄 전 한 주 평일 손님 1.08배 → 보정 0.9 · 월요일 빵 50
+  const rs: DayReport[] = [];
+  for (const d of dayRange("2025-11-01", "2025-12-31")) {
+    const ramp = d >= "2025-12-17" && d <= "2025-12-23";
+    rs.push(day(d, [["소금빵", d === "2025-12-29" ? 200 : 100]], {}, ramp ? 120 : 100));
+  }
+  const ty = (cupsRamp: number) =>
+    new Board([
+      ...rs,
+      ...dayRange("2026-11-01", "2026-12-23").map((d) =>
+        day(d, [["소금빵", 50]], {}, d >= "2026-12-17" ? cupsRamp : 100),
+      ),
+    ]);
+  it("올해 증가 ÷ 작년 증가 = 1.08 ÷ 1.2 = 0.9 → 12-28(월) 빵 50 × 2 × 0.9 = 90", () => {
+    const b = ty(108);
+    const adj = vacationAdj(b, "2026-12-28", "2026-12-23")!;
+    expect(adj.k).toBeCloseTo(0.9);
+    expect(adj.tyDays).toEqual(["2026-12-17", "2026-12-18", "2026-12-21", "2026-12-22", "2026-12-23"]);
+    const st = specialStep(b, {}, DEFAULT_LEARNED, "2026-12-24", "2026-12-23", "2026-12-28")!;
+    expect(st.items.find((i) => i.name === "소금빵")?.qty).toBe(90);
+    expect(st.special).toMatchObject({ raw: 2, adj: { k: expect.closeTo(0.9) } });
+  });
+  it("주말 · 이브 · 성탄 · 공휴일은 보정하지 않음 · 올해 그 주 실적이 아직 없으면 보정 없음 · 0.7 ~ 1.2 안으로", () => {
+    const b = ty(108);
+    for (const d of ["2026-12-24", "2026-12-25", "2026-12-26", "2027-01-01"])
+      expect(vacationAdj(b, d, "2026-12-23")).toBeNull();
+    expect(vacationAdj(b, "2026-12-31", "2026-12-23")).not.toBeNull();
+    expect(vacationAdj(b, "2026-12-28", "2026-12-16")).toBeNull();
+    expect(vacationAdj(ty(60), "2026-12-28", "2026-12-23")!.k).toBe(0.7);
+    expect(vacationAdj(ty(200), "2026-12-28", "2026-12-23")!.k).toBe(1.2);
   });
 });
