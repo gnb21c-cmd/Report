@@ -31,6 +31,8 @@ jobs:
         env:
           VITE_FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
           VITE_FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          # 보고 자료 서버(그룹웨어) 주소 — 저장소 변수 REPORT_SERVER 를 넣으면 앱이 서버 먼저 · 안 되면 Firebase (2026-12-24 서버 우선 단계 3)
+          VITE_REPORT_SERVER: ${{ vars.REPORT_SERVER }}
       - name: 올리기
         if: steps.check.outputs.ok == '1'
         working-directory: firebase
