@@ -8,7 +8,7 @@
    - 날씨: boards/{열쇠}/weather/{날짜} (GitHub 가 1시간마다 기상청에서 받아 넣음 — apps/weather)
    B 가 읽는 쪽: apps/view/src/data/firebase.ts toReport
    ============================================================ */
-import { cleanSettings, NAVER_ASK_EMAIL, type CashPart, type NaverAsk, type NaverAskResult, type DayReport, type DayWeather, type ExtraPart, type NaverPart, type ReportSettings, type StorePart } from "@report/core";
+import { cleanSettings, cloudFetcher, NAVER_ASK_EMAIL, REPORT_SERVER, type CashPart, type NaverAsk, type NaverAskResult, type DayReport, type DayWeather, type ExtraPart, type NaverPart, type ReportSettings, type StorePart } from "@report/core";
 
 export interface CloudConfig {
   apiKey: string;
@@ -58,10 +58,13 @@ export function sessionEmail(): string | null {
   return loadSession()?.email || null;
 }
 
+/** 클라우드 요청 — 서버(그룹웨어) 먼저, 안 되면 Firebase (2026-12-24 서버 우선 단계 3 · core cloudRoute.ts). 로그인 주소는 그대로, 서버 주소가 비면 지금과 같이 Firebase 만 */
+const cloud = cloudFetcher({ server: import.meta.env.VITE_REPORT_SERVER || REPORT_SERVER });
+
 async function http(url: string, init: RequestInit = {}): Promise<any> {
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await cloud(url, init);
   } catch {
     throw new CloudError("인터넷에 연결하지 못했습니다. 연결을 확인하고 다시 해 주세요 (입력은 임시저장해 둘 수 있습니다).");
   }

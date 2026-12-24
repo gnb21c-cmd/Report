@@ -37,3 +37,4 @@ export * from "./eventMeal";
 export * from "./kidsBand";
 export * from "./kidsMonth";
 export * from "./kidsCompare";
+export * from "./cloudRoute";

@@ -4,7 +4,7 @@
    - D-1(현장 태블릿): 주소 /d1/<열쇠>/ 의 열쇠로 읽기만 (로그인 없음)
    - 체험판: 가짜 실적으로 계획을 바로 세고, 확정은 이 브라우저에만 저장
    ============================================================ */
-import { addDays, asFailInbox, asOrder, asPlan, BINARY_FROM, Board, hitReport, DEFAULT_LEARNED, emptyOrder, failInboxPut, floorCopy, withInbox, type FailInbox, validFloorKey, FINAL_LEAD, makeFinal, makeWeek, nowKst, sampleUntilYesterday, weekday, WEEK_PLAN_WEEKDAY, isEventDonkatsu, workSummary, type DayReport, type OrderDoc, type OrderLine, type PlanDoc, type WeatherMap, type WorkDoc, type WorkEventDoc } from "@report/core";
+import { addDays, asFailInbox, cloudFetcher, REPORT_SERVER, asOrder, asPlan, BINARY_FROM, Board, hitReport, DEFAULT_LEARNED, emptyOrder, failInboxPut, floorCopy, withInbox, type FailInbox, validFloorKey, FINAL_LEAD, makeFinal, makeWeek, nowKst, sampleUntilYesterday, weekday, WEEK_PLAN_WEEKDAY, isEventDonkatsu, workSummary, type DayReport, type OrderDoc, type OrderLine, type PlanDoc, type WeatherMap, type WorkDoc, type WorkEventDoc } from "@report/core";
 
 export type Kind = "provisional" | "final";
 /** 저장 종류 — 잠정 · 최종 확정 + 생산한 날 기입: 폐기(생산실패 — 상품성이 떨어져 버린 수량, 2026-11-04) · 추가(작업지시보다 더 구운 수량, 2026-12-13 사장님) */
@@ -40,10 +40,13 @@ export class CloudError extends Error {
   }
 }
 
+/** 클라우드 요청 — 서버(그룹웨어) 먼저, 안 되면 Firebase (2026-12-24 서버 우선 단계 3 · core cloudRoute.ts). 로그인 주소는 그대로, 서버 주소가 비면 지금과 같이 Firebase 만 */
+const cloud = cloudFetcher({ server: import.meta.env.VITE_REPORT_SERVER || REPORT_SERVER });
+
 async function http(url: string, init: RequestInit = {}): Promise<any> {
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await cloud(url, init);
   } catch {
     throw new CloudError("인터넷에 연결하지 못했습니다. 연결을 확인하고 다시 해 주세요.");
   }

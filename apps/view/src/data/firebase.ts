@@ -7,7 +7,7 @@
    - weather/<날짜>: GitHub 가 1시간마다 기상청에서 받아 올린 날씨 (apps/weather)
    A 가 쓰는 모양: apps/entry/src/cloud.ts writePieces
    ============================================================ */
-import { addDays, asOrder, asPlan, cleanSettings, cleanSurveys, DESK_EVENT_PREFIX, DESK_LIVE, DESK_RENTAL_PREFIX, DESK_REVISIT, DESK_STATS, deskEventsFrom, deskRevisitOkFrom, mergeSurveyDocs, parseDeskEvent, parseDeskLive, parseDeskRental, parseRevisitStudy, parseDeskRevisit, SURVEY_INBOX, surveysFromInbox, todayKst, type DayReport, type DayWeather, type DeskLive, type DeskRevisit, type KidsRental, type LiveDoc, type RevisitStudy, type OrderDoc, type PlanDoc, type WeatherKey } from "@report/core";
+import { addDays, asOrder, cloudFetcher, REPORT_SERVER, asPlan, cleanSettings, cleanSurveys, DESK_EVENT_PREFIX, DESK_LIVE, DESK_RENTAL_PREFIX, DESK_REVISIT, DESK_STATS, deskEventsFrom, deskRevisitOkFrom, mergeSurveyDocs, parseDeskEvent, parseDeskLive, parseDeskRental, parseRevisitStudy, parseDeskRevisit, SURVEY_INBOX, surveysFromInbox, todayKst, type DayReport, type DayWeather, type DeskLive, type DeskRevisit, type KidsRental, type LiveDoc, type RevisitStudy, type OrderDoc, type PlanDoc, type WeatherKey } from "@report/core";
 import demoDeskLive from "./demoDeskLive.json";
 import demoRevisit from "./demoRevisit.json";
 import type { Source } from "./source";
@@ -24,6 +24,8 @@ export function firebaseConfig(): FirebaseConfig | null {
 }
 
 const KEY_STORE = "report.board";
+/** 클라우드 요청 — 서버(그룹웨어) 먼저, 안 되면 Firebase (2026-12-24 서버 우선 단계 3 · core cloudRoute.ts). 서버 주소가 비면 지금과 같이 Firebase 만 */
+const cloud = cloudFetcher({ server: import.meta.env.VITE_REPORT_SERVER || REPORT_SERVER });
 
 /** 설치 주소의 열쇠 (/b/<열쇠>/). 주소에 없으면 전에 열었던 열쇠 */
 export function boardKey(): string | null {
@@ -42,7 +44,7 @@ export function boardKey(): string | null {
 async function call(url: string, init: RequestInit = {}): Promise<any> {
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await cloud(url, init);
   } catch {
     throw new Error("인터넷에 연결하지 못했습니다. 폰에 저장된 자료로 보여 드립니다.");
   }
@@ -208,7 +210,7 @@ export function firebaseSource(cfg: FirebaseConfig, board: string): Source {
       return live && live.day === todayKst() ? live : null;
     },
     async deskEventDay(date) {
-      const res = await fetch(`${base(cfg, board)}/${DESK_STATS}/${DESK_EVENT_PREFIX}${date}?key=${cfg.apiKey}`, { cache: "no-store" });
+      const res = await cloud(`${base(cfg, board)}/${DESK_STATS}/${DESK_EVENT_PREFIX}${date}?key=${cfg.apiKey}`, { cache: "no-store" });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`이벤트 입장 수 받기 오류 ${res.status}`);
       const e = parseDeskEvent(fieldsOf(await res.json()).json);
@@ -225,7 +227,7 @@ export async function bakeryDay(date: string): Promise<{ plan: PlanDoc | null; o
   const one = async <T,>(coll: string): Promise<T | null> => {
     try {
       // 늘 새로 — 매니저가 지난 날 · 당일 수량을 고치면 보고 앱 과거 생산 · 폐기도 바로 그 수량으로 (2026-11-01 사장님)
-      const res = await fetch(`${base(cfg, board)}/${coll}/${date}?key=${cfg.apiKey}`, { cache: "no-store" });
+      const res = await cloud(`${base(cfg, board)}/${coll}/${date}?key=${cfg.apiKey}`, { cache: "no-store" });
       if (!res.ok) return null;
       const j = fieldsOf(await res.json()).json;
       return j ? (JSON.parse(j) as T) : null;
@@ -240,7 +242,7 @@ export async function bakeryDay(date: string): Promise<{ plan: PlanDoc | null; o
 /** 오늘 마감 전 영업정보 — live/{날짜} 한 문서 (없으면 null). 칸 cafe · kids · naver = 조각 JSON {p, by, at} */
 export async function liveDoc(cfg: FirebaseConfig, board: string, date: string): Promise<LiveDoc | null> {
   // 문서가 없으면(아직 수집 전) null · 인터넷 오류는 throw (갖고 있던 것을 그대로 쓰게)
-  const res = await fetch(`${base(cfg, board)}/live/${date}?key=${cfg.apiKey}`, { cache: "no-store" });
+  const res = await cloud(`${base(cfg, board)}/live/${date}?key=${cfg.apiKey}`, { cache: "no-store" });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`마감 전 영업정보 받기 오류 ${res.status}`);
   const f = fieldsOf(await res.json());
@@ -281,7 +283,7 @@ export async function deskLiveNow(): Promise<{ live: DeskLive | null; bad?: bool
   if (!cfg || !board) return { live: null };
   let res: Response;
   try {
-    res = await fetch(`${base(cfg, board)}/${DESK_LIVE}/now?key=${cfg.apiKey}`, { cache: "no-store" });
+    res = await cloud(`${base(cfg, board)}/${DESK_LIVE}/now?key=${cfg.apiKey}`, { cache: "no-store" });
   } catch {
     throw new Error("인터넷에 연결하지 못했습니다. 연결을 확인하고 다시 당겨 주세요.");
   }
@@ -306,7 +308,7 @@ export async function deskRevisitNow(): Promise<{ revisit: DeskRevisit | null; b
   if (!cfg || !board) return { revisit: null };
   let res: Response;
   try {
-    res = await fetch(`${base(cfg, board)}/${DESK_STATS}/${DESK_REVISIT}?key=${cfg.apiKey}`, { cache: "no-store" });
+    res = await cloud(`${base(cfg, board)}/${DESK_STATS}/${DESK_REVISIT}?key=${cfg.apiKey}`, { cache: "no-store" });
   } catch {
     throw new Error("인터넷에 연결하지 못해 재방문 간격을 받지 못했습니다.");
   }
@@ -328,7 +330,7 @@ export async function deskRentalDay(day: string): Promise<KidsRental[] | null> {
   const cfg = firebaseConfig();
   const board = boardKey();
   if (!cfg || !board) return [];
-  const res = await fetch(`${base(cfg, board)}/${DESK_STATS}/${DESK_RENTAL_PREFIX}${day}?key=${cfg.apiKey}`, { cache: "no-store" });
+  const res = await cloud(`${base(cfg, board)}/${DESK_STATS}/${DESK_RENTAL_PREFIX}${day}?key=${cfg.apiKey}`, { cache: "no-store" });
   if (res.status === 404) return [];
   if (!res.ok) throw new Error(`키즈대관 받기 오류 (${res.status})`);
   const r = parseDeskRental(fieldsOf(await res.json()).json);
@@ -345,7 +347,7 @@ export async function studyRead(): Promise<RevisitStudy | null> {
   const cfg = firebaseConfig();
   const board = boardKey();
   if (!cfg || !board) return null;
-  const res = await fetch(`${base(cfg, board)}/${DESK_STATS}/study-revisit?key=${cfg.apiKey}`, { cache: "no-store" });
+  const res = await cloud(`${base(cfg, board)}/${DESK_STATS}/study-revisit?key=${cfg.apiKey}`, { cache: "no-store" });
   if (res.status === 404) return (studyMemo.v = null);
   if (!res.ok) throw new Error(`분석 결과 받기 오류 (${res.status})`);
   return (studyMemo.v = parseRevisitStudy(fieldsOf(await res.json()).json));
@@ -357,7 +359,7 @@ export async function studySave(s: RevisitStudy): Promise<void> {
   const cfg = firebaseConfig();
   const board = boardKey();
   if (!cfg || !board) throw new Error("설치 주소(…/b/열쇠/)로 열어 주세요");
-  const res = await fetch(`${base(cfg, board)}/${DESK_STATS}/study-revisit?key=${cfg.apiKey}`, {
+  const res = await cloud(`${base(cfg, board)}/${DESK_STATS}/study-revisit?key=${cfg.apiKey}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ fields: { json: { stringValue: JSON.stringify(s) }, at: { stringValue: new Date().toISOString() } } }),
