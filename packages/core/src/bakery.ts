@@ -169,7 +169,14 @@ export interface PlanStep {
   /** 특별한 날 (2026-12-24 부터 — 연말 · 연초 · 평일 공휴일, breadSpecial.ts): 작년 같은 때 배수 × 올해 견줄 날 수요
       at = 발표를 다시 한 때 (그 전에 한 잠정 확정은 예전 계획 기준) · prevTotal = 다시 하기 전 발표 합계 */
   special?: SpecialNote;
+  /** 계산 규칙 판 (BREAD_RULES_VER — 2026-12-24 서버 우선: 서버(그룹웨어)와 GitHub 이 같은 규칙으로 셌는지 견줌) · 예전 계획엔 없음 */
+  rules?: string;
 }
+
+/** 빵 계산 규칙 판 — **빵 규칙(bakery · breadTrend · breadBinary · breadSpecial · breadNames …)을 바꿀 때마다 새 날짜로 올림**.
+    주간안 · 최종안 · 특별한 날 계획에 rules 로 찍혀, 서버(그룹웨어 @av/report)가 같은 판인지 견줌 — 다르면 서버는 대신 세지 않고 알림 (그룹웨어 docs/SERVER_FIRST.md 단계 4) */
+export const BREAD_RULES_VER = "2026-12-24";
+const stamp = (st: PlanStep): PlanStep => (st.rules === BREAD_RULES_VER ? st : { ...st, rules: BREAD_RULES_VER });
 
 export interface SpecialNote extends SpecialFactor {
   /** 올해 견줄 날 (그 수요 평균 × 배수) */
@@ -614,6 +621,7 @@ export function specialStep(board: Board, weather: WeatherMap, learned: Learned,
     items,
     total: items.reduce((a, b) => a + b.qty, 0),
     special: { ...f, base: s.base, ...(at ? { at } : {}) },
+    rules: BREAD_RULES_VER,
   };
 }
 
@@ -777,7 +785,7 @@ export function makeWeek(board: Board, weather: WeatherMap, learned: Learned, th
   const dates = weekDates(thursday);
   return dates.map((date, i) => ({
     date,
-    week: step(board, weather, learned, thursday, asOf, date, steps[date] || {}, slow, mode, temps),
+    week: stamp(step(board, weather, learned, thursday, asOf, date, steps[date] || {}, slow, mode, temps)),
     ...(i === 0 ? { outlook: date >= TREND_FROM ? trendOutlook(board, asOf, thursday, date) : boostOutlook(weeklyOutlook(board, asOf, date, learned)) } : {}),
   }));
 }
@@ -807,6 +815,10 @@ export function rainUpOf(date: string, w: DayWeather | undefined, hold = RAIN_WE
  * 새로 생긴 빵(잠정에 없던 빵)은 새로 센 수량 그대로
  */
 export function makeFinal(board: Board, weather: WeatherMap, learned: Learned, today: string, asOf: string, plan: PlanDoc | null, order: OrderDoc | null, steps: Record<string, number> = {}): PlanStep | null {
+  const f = finalOf(board, weather, learned, today, asOf, plan, order, steps);
+  return f && stamp(f);
+}
+function finalOf(board: Board, weather: WeatherMap, learned: Learned, today: string, asOf: string, plan: PlanDoc | null, order: OrderDoc | null, steps: Record<string, number>): PlanStep | null {
   const date = addDays(today, FINAL_LEAD);
   if (!plan?.week || plan.date !== date) return null;
   // 11-09 계획부터 — 다시 세지 않음 (2026-10-27 사장님)

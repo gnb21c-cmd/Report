@@ -37,6 +37,7 @@ import {
   validFloorKey,
   HOURS,
   madeTotal,
+  BREAD_RULES_VER,
   makeFinal,
   makeWeek,
   snapUnit,
@@ -163,6 +164,16 @@ describe("주간 잠정안 (목 아침)", () => {
     const down = makeWeek(board, {}, DEFAULT_LEARNED, "2026-10-08", "2026-10-07", { "2026-10-12": { 소금빵: -100 } })[0].week.items.find((i) => i.name === "소금빵")!;
     expect([up.qty, up.step]).toEqual([a.qty + lim, lim]);
     expect([down.qty, down.step]).toEqual([a.qty - lim, -lim]);
+  });
+});
+
+describe("계산 규칙 판 (2026-12-24 서버 우선 — 서버 · GitHub 이 같은 규칙으로 셌는지)", () => {
+  it("주간안 · 최종안에 BREAD_RULES_VER 가 찍힘", () => {
+    const wk = makeWeek(board, {}, DEFAULT_LEARNED, "2026-10-08", "2026-10-07");
+    expect(wk.every((w) => w.week.rules === BREAD_RULES_VER)).toBe(true);
+    const f = makeFinal(board, {}, DEFAULT_LEARNED, "2026-10-09", "2026-10-08", { v: 2, date: wk[0].date, week: wk[0].week }, null)!;
+    expect(f.rules).toBe(BREAD_RULES_VER);
+    expect(BREAD_RULES_VER).toMatch(/^\d{4}-\d{2}-\d{2}/);
   });
 });
 
