@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applySettings, deskLiveAgeMin, deskLiveSales, deskLiveSlotNow, deskNaverCheck, kidsOverPaid, NAVER_SLOTS, parseDeskLive, type DayReport, type DeskLive } from "../src";
+import { applySettings, deskLiveAgeMin, deskLiveStaleMin, DESK_LIVE_STALE_MIN, deskLiveSales, deskLiveSlotNow, deskNaverCheck, kidsOverPaid, NAVER_SLOTS, parseDeskLive, type DayReport, type DeskLive } from "../src";
 import sample from "../../../apps/view/src/data/demoDeskLive.json";
 
 /** 통합데스크 체험판(10/5 13:50)에서 만든 글 — 체험판 화면과 같은 것 */
@@ -181,5 +181,14 @@ describe("통합데스크 네이버 숫자 검사 — 포스 15분 수집보다 
     expect(deskNaverCheck(desk(broken), undefined)).toMatchObject({ ok: true, pos: null });
     expect(deskNaverCheck(desk(broken), pos(real, "2026-10-30")).ok).toBe(true);
     expect(deskNaverCheck(desk(broken), { date: day, meta: {} }).ok).toBe(true);
+  });
+});
+
+describe("통합데스크 소식 없음 기준 — 새벽은 15분 (2026-12-24 클라우드 한도)", () => {
+  it("한국 0 ~ 8시는 15분, 그 밖은 3분", () => {
+    expect(deskLiveStaleMin(new Date("2026-12-24T15:00:00Z"))).toBe(15); // 한국 00:00
+    expect(deskLiveStaleMin(new Date("2026-12-24T22:59:00Z"))).toBe(15); // 한국 07:59
+    expect(deskLiveStaleMin(new Date("2026-12-24T23:00:00Z"))).toBe(DESK_LIVE_STALE_MIN); // 한국 08:00
+    expect(deskLiveStaleMin(new Date("2026-12-24T14:59:00Z"))).toBe(DESK_LIVE_STALE_MIN); // 한국 23:59
   });
 });
