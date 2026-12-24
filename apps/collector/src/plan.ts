@@ -21,6 +21,7 @@
    ============================================================ */
 import { addDays, applySettings, asOrder, asPlan, BINARY_FROM, Board, withTemp, BREAD_PLUS, hitReport, hitWeekDays, type HitReport, BREAD_SET, breadVerdictOf, compareDay, dayRange, DEFAULT_MODE, FINAL_LEAD, slowBreads, SLOW_DAYS, TREND_FROM, verdictOf, type DayCompare, type PlanModeNote, floorCopy, finalDay, isSpecialDay, specialStep, type OrderLine, withLiveCafe, learnWeather, makeFinal, makeWeek, nextSteps, nowKst, restep, reround, roundUnitOnly, roundUnitOrder, sameGroupBefore, weekDates, weekday, WEEK_PLAN_WEEKDAY, type OrderDoc, type PlanDoc } from "@report/core";
 import { midTemps } from "./midTemp";
+import { planNeed } from "./planNeed";
 import { fbLogin, readFloorKey, readLive, readOrder, readPlan, writeFloor, writeOrders, writePlans } from "./firebase";
 import { readAll } from "./reports";
 
@@ -29,6 +30,21 @@ const parse = (j: string | undefined) => (j ? JSON.parse(j) : null);
 
 async function main() {
   const cfg = { apiKey: env("FIREBASE_API_KEY"), projectId: env("FIREBASE_PROJECT_ID"), board: env("REPORT_BOARD_KEY") };
+  // 예약 실행이면 할 일부터 봄 — 없으면 보고 · 날씨 전부를 읽지 않고 끝 (2026-12-24 클라우드 무료 읽기 한도, planNeed.ts). 손 실행은 늘 전부
+  if (env("GITHUB_EVENT_NAME") === "schedule" && !env("PLAN_TODAY")) {
+    const day = nowKst().date;
+    const fb0 = await fbLogin({ ...cfg, email: env("WEATHER_EMAIL"), password: env("WEATHER_PASSWORD") });
+    const n = await planNeed(
+      { plan: async (d) => asPlan(parse(await readPlan(fb0, d))), order: async (d) => asOrder(parse(await readOrder(fb0, d))), temps: () => midTemps(day, nowKst().time) },
+      day,
+      env("PLAN_MODE") === "week",
+    );
+    if (!n.need) {
+      console.log(`${day} · 할 일 없음 (${n.why}) — 전체 자료를 읽지 않고 끝`);
+      return;
+    }
+    console.log(`${day} · 할 일: ${n.why}`);
+  }
   const { reports, weather, settings } = await readAll(cfg);
   applySettings(settings);
   const board = new Board(reports);
