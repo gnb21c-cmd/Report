@@ -114,17 +114,45 @@ class FirebaseRelay:
         """예보 기록 — weather/{날짜} 의 fc{며칠 전} 칸에 그때 예보(오전 · 오후 비 · 눈 · 구름)를 남김. 관측이 와도 지워지지 않음"""
         return self.put(f"boards/{self.board}/weather/{date}", {f"fc{lead}": json.dumps(detail, ensure_ascii=False, separators=(",", ":"))}, only=True)
 
-    def weather_sources(self) -> dict:
-        """이미 올린 날씨 {날짜: observed|observed-partial|forecast} — 관측인데 최고/최저가 비었으면 observed-partial (다시 받을 날)"""
-        out, page = {}, ""
+    def weather_sources(self, since: str | None = None) -> dict:
+        """이미 올린 날씨 {날짜: observed|observed-partial|forecast} — 관측인데 최고/최저가 비었으면 observed-partial (다시 받을 날)
+        since 를 주면 그날부터의 문서만 읽음 (2026-12-24 — 매시간 날씨 문서 전부를 읽어 클라우드 무료 읽기 한도를 크게 씀)"""
+        out = {}
+
+        def take(d: dict):
+            f = d.get("fields") or {}
+            src = (f.get("source") or {}).get("stringValue", "")
+            blank = any(k not in f or "nullValue" in f[k] for k in ("tempMax", "tempMin"))
+            out[d["name"].rsplit("/", 1)[-1]] = "observed-partial" if src == "observed" and blank else src
+
+        if since:
+            root = f"projects/{self.project}/databases/(default)/documents/boards/{self.board}"
+            url = DOC_URL.format(project=self.project, path=f"boards/{self.board}") + ":runQuery"
+            start = {"values": [{"referenceValue": f"{root}/weather/{since}"}], "before": True}
+            for _ in range(50):
+                q = {
+                    "structuredQuery": {
+                        "from": [{"collectionId": "weather"}],
+                        "select": {"fields": [{"fieldPath": "source"}, {"fieldPath": "tempMax"}, {"fieldPath": "tempMin"}]},
+                        "orderBy": [{"field": {"fieldPath": "__name__"}, "direction": "ASCENDING"}],
+                        "startAt": start,
+                        "limit": 300,
+                    }
+                }
+                res = self.post(url, q, token=self.token())
+                docs = [r["document"] for r in (res if isinstance(res, list) else []) if isinstance(r, dict) and r.get("document")]
+                for d in docs:
+                    take(d)
+                if len(docs) < 300:
+                    break
+                start = {"values": [{"referenceValue": docs[-1]["name"]}], "before": False}
+            return out
+        page = ""
         for _ in range(50):
             url = DOC_URL.format(project=self.project, path=f"boards/{self.board}/weather") + f"?pageSize=300&mask.fieldPaths=source&mask.fieldPaths=tempMax&mask.fieldPaths=tempMin{'&pageToken=' + page if page else ''}"
             res = self.post(url, None, token=self.token(), method="GET")
             for d in res.get("documents") or []:
-                f = d.get("fields") or {}
-                src = (f.get("source") or {}).get("stringValue", "")
-                blank = any(k not in f or "nullValue" in f[k] for k in ("tempMax", "tempMin"))
-                out[d["name"].rsplit("/", 1)[-1]] = "observed-partial" if src == "observed" and blank else src
+                take(d)
             page = res.get("nextPageToken") or ""
             if not page:
                 break

@@ -75,8 +75,9 @@ class FakeRelay:
         self.have = dict(have or {})
         self.put = []
 
-    def weather_sources(self):
-        return dict(self.have)
+    def weather_sources(self, since=None):
+        self.asked = getattr(self, "asked", []) + [since]
+        return {d: v for d, v in self.have.items() if since is None or d >= since}
 
     def put_weather(self, d):
         self.put.append((d["date"], d["source"]))
@@ -155,6 +156,27 @@ class RunTest(unittest.TestCase):
         self.run_once(relay, kma, dt.datetime(2026, 10, 9, 9, 0))
         self.assertEqual(kma.asked[0][0], "2026-10-02")
 
+    def test_reads_recent_docs_only(self):
+        """매시간 날씨 문서 전부를 읽지 않음 — 최근 60일만 (2026-12-24 클라우드 무료 읽기 한도), 최근 문서가 없을 때만 전부"""
+        have = {}
+        d = dt.date(2025, 1, 1)
+        while d <= dt.date(2026, 12, 23):
+            have[d.isoformat()] = "observed"
+            d += dt.timedelta(days=1)
+        relay, kma = FakeRelay(have), FakeKma()
+        kma.conf = {"since": "2025-01-01"}
+        done = self.run_once(relay, kma, dt.datetime(2026, 12, 24, 9, 0))
+        self.assertEqual(relay.asked, ["2026-10-25"])  # 전부 읽기(None) 없음
+        self.assertEqual(kma.asked, [])  # 어제까지 다 있음 → 관측 다시 안 받음
+        self.assertEqual(done, [("2026-10-01", "forecast")])
+        # 최근 60일이 비어 있으면(오래 멈춘 뒤) 전부 읽고 빈 날부터 채움
+        old = {k: v for k, v in have.items() if k < "2026-09-01"}
+        relay2, kma2 = FakeRelay(old), FakeKma()
+        kma2.conf = {"since": "2025-01-01"}
+        self.run_once(relay2, kma2, dt.datetime(2026, 12, 24, 9, 0))
+        self.assertEqual(relay2.asked, ["2026-10-25", None])
+        self.assertEqual(kma2.asked[0][0], "2026-09-01")
+
 
 
 class ForecastLogTest(unittest.TestCase):
@@ -212,3 +234,36 @@ class ForecastLogTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RelayRecentTest(unittest.TestCase):
+    """보관함에서 최근 날씨 문서만 읽는 요청 모양 (since 부터 문서 이름 순 · 칸 셋만 · 300개씩)"""
+
+    def test_since_query(self):
+        from report_weather.relay import FirebaseRelay
+
+        sent = []
+
+        def post(url, body, token=None, method="POST", timeout=20):
+            if "signInWithPassword" in url:
+                return {"idToken": "t", "expiresIn": "3600"}
+            sent.append((url, body, method))
+            root = "projects/p/databases/(default)/documents/boards/b/weather/"
+            return [
+                {"document": {"name": root + "2026-12-23", "fields": {"source": {"stringValue": "observed"}, "tempMax": {"doubleValue": 3.0}, "tempMin": {"doubleValue": -4.0}}}},
+                {"document": {"name": root + "2026-12-24", "fields": {"source": {"stringValue": "observed"}, "tempMax": {"nullValue": None}}}},
+                {"document": {"name": root + "2026-12-25", "fields": {"source": {"stringValue": "forecast"}}}},
+                {"readTime": "x"},
+            ]
+
+        relay = FirebaseRelay({"apiKey": "k", "projectId": "p", "email": "e", "password": "w", "board": "b"}, post=post)
+        got = relay.weather_sources("2026-10-25")
+        self.assertEqual(got, {"2026-12-23": "observed", "2026-12-24": "observed-partial", "2026-12-25": "forecast"})
+        self.assertEqual(len(sent), 1)
+        url, body, method = sent[0]
+        self.assertTrue(url.endswith("/documents/boards/b:runQuery"))
+        self.assertEqual(method, "POST")
+        q = body["structuredQuery"]
+        self.assertEqual(q["from"], [{"collectionId": "weather"}])
+        self.assertEqual(q["startAt"], {"values": [{"referenceValue": "projects/p/databases/(default)/documents/boards/b/weather/2026-10-25"}], "before": True})
+        self.assertEqual([f["fieldPath"] for f in q["select"]["fields"]], ["source", "tempMax", "tempMin"])

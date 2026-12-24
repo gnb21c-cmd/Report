@@ -42,6 +42,21 @@ const SETTINGS = "report.settings";
 const SURVEYS = "report.surveys";
 const DESK_EVENTS = "report.deskEvents";
 const DESK_OK = "report.deskOk";
+/* 클라우드 무료 읽기 한도 (2026-12-24 — 하루 5만 번이 차 보고 앱이 멈춤): 화면을 켤 때마다 모음 전부를 다시 읽지 않음
+   - 통합데스크 이벤트 입장 수: 전부는 7일에 한 번(처음 · 폰 저장이 비었을 때도), 평소엔 최근 7일 문서만 (통합데스크는 그날 · 며칠 안에만 다시 씀)
+   - 설문: 3시간에 한 번 (통합데스크가 하루 한 번 보냄)
+   - 화면을 다시 켠 지 2분 안이면 마감 전 영업정보만 */
+const DESK_FULL_AT = "report.deskFullAt";
+const DESK_RECENT_DAYS = 7;
+const DESK_FULL_EVERY = 7 * 86400e3;
+const SURVEYS_AT = "report.surveysAt";
+const SURVEYS_EVERY = 3 * 3600e3;
+const VIS_SYNC_GAP = 2 * 60e3;
+const older = (key: string, ms: number) => {
+  const at = local.get<string>(key);
+  const t = at ? Date.parse(at) : NaN;
+  return !Number.isFinite(t) || Date.now() - t > ms;
+};
 /** 체험판 재방문 성공 — 열흘 전 시작 · 날마다 몇 장 */
 function demoRevisitOk(today: string): DeskRevisitOk {
   const days: Record<string, number> = {};
@@ -171,8 +186,21 @@ export function useData() {
       const got = await src.reports(local.get<string>(CURSOR));
       await saveCached(got.reports);
       if (got.last) local.set(CURSOR, got.last);
-      const [status, wx, settings, surveys, desk] = await Promise.all([src.status(), src.weather(local.get<string>(WEATHER_CURSOR)).catch(() => ({ days: [], last: null })), src.settings().catch(() => null), src.surveys().catch(() => null), src.deskEvents().catch(() => null)]);
-      const deskEvents = desk ? desk.counts : null;
+      const haveEv = local.get<Record<string, number>>(DESK_EVENTS) || {};
+      const deskFull = older(DESK_FULL_AT, DESK_FULL_EVERY) || !Object.keys(haveEv).length;
+      const surveysDue = older(SURVEYS_AT, SURVEYS_EVERY);
+      const [status, wx, settings, surveys, desk] = await Promise.all([
+        src.status(),
+        src.weather(local.get<string>(WEATHER_CURSOR)).catch(() => ({ days: [], last: null })),
+        src.settings().catch(() => null),
+        surveysDue ? src.surveys().catch(() => null) : Promise.resolve(null),
+        src.deskEvents(deskFull ? undefined : DESK_RECENT_DAYS).catch(() => null),
+      ]);
+      // 최근 7일만 받았으면 갖고 있던 지난 날 수에 덮음 (전부 받았을 때는 그것으로 바꿈 — 예전과 같음)
+      const deskEvents = desk ? (deskFull ? desk.counts : { ...haveEv, ...desk.counts }) : null;
+      const stamp = new Date().toISOString();
+      if (desk && deskFull) local.set(DESK_FULL_AT, stamp);
+      if (surveys) local.set(SURVEYS_AT, stamp);
       local.set(SETTINGS, settings);
       if (surveys) local.set(SURVEYS, surveys);
       if (deskEvents) local.set(DESK_EVENTS, deskEvents);
@@ -196,6 +224,8 @@ export function useData() {
     local.set(CURSOR, null);
     local.set(WEATHER_CURSOR, null);
     local.set(WEATHER, null);
+    local.set(DESK_FULL_AT, null);
+    local.set(SURVEYS_AT, null);
     await clearCached();
     set((p) => ({ ...p, reports: [], weather: {} }));
     await sync();
@@ -204,7 +234,12 @@ export function useData() {
   useEffect(() => {
     if (s.phase === "loading") void sync();
     // 앱을 다시 열 때(폰 화면 켬)마다 새 자료 확인
-    const onVis = () => document.visibilityState === "visible" && void sync();
+    //   (방금 받았으면 — 2분 안 — 마감 전 영업정보만: 폰 화면을 자주 껐다 켜도 모음을 거듭 읽지 않게)
+    const onVis = () => {
+      if (document.visibilityState !== "visible") return;
+      if (older(SYNCED, VIS_SYNC_GAP)) void sync();
+      else void syncLive();
+    };
     document.addEventListener("visibilitychange", onVis);
     // 열려 있는 동안 5분마다 마감 전 영업정보만 (문서 두 개 — 15분마다 매시 0 · 15 · 30 · 45분에 새로 옴)
     const t = setInterval(() => document.visibilityState === "visible" && void syncLive(), 5 * 60_000);

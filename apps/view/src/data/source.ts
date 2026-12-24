@@ -24,7 +24,8 @@ export interface Source {
   /** 통합데스크 설문 집계 (설문 보고함 surveyInbox + 예전 settings/surveys, 없으면 null) */
   surveys(): Promise<SurveyDoc | null>;
   /** 통합데스크 이벤트 입장 수 — 날짜 → 그날 수 (deskStats/event-날짜 · 2026-10-21) · 재방문 성공(가장 최근 이벤트 글 · 2026-10-27) */
-  deskEvents(): Promise<{ counts: Record<string, number>; revisit: DeskRevisitOk | null }>;
+  //   recentDays 를 주면 오늘부터 그 날 수만큼의 event-날짜 문서 + revisit 문서만 (2026-12-24 — 화면을 켤 때마다 deskStats 전부를 읽어 클라우드 무료 읽기 한도를 크게 씀)
+  deskEvents(recentDays?: number): Promise<{ counts: Record<string, number>; revisit: DeskRevisitOk | null }>;
   /** 통합데스크 현황 글(deskLive/now)의 오늘 것 (없으면 null) — 재방문 성공 지금(2026-10-27) · 네이버 입장 전 예약(첫 화면 키즈 칸, 2026-12-01) */
   deskLiveToday(): Promise<DeskLive | null>;
   /** 그날 하나만 (오늘 · 5분마다) — 문서가 없으면 null */

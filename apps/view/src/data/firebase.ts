@@ -176,7 +176,22 @@ export function firebaseSource(cfg: FirebaseConfig, board: string): Source {
       return mergeSurveyDocs(a, b);
     },
     // 통합데스크 이벤트 입장 수 (2026-10-21) — deskStats 의 event-날짜 문서 모두 (하루 한 문서 · 손님 정보 없음)
-    async deskEvents() {
+    //   recentDays 를 주면 최근 그 날 수의 event-날짜 문서 + revisit 문서만 한 번에 (batchGet — 2026-12-24 클라우드 무료 읽기 한도)
+    async deskEvents(recentDays?: number) {
+      if (recentDays && recentDays > 0) {
+        const today = todayKst();
+        const ids = [...Array.from({ length: recentDays }, (_, i) => DESK_EVENT_PREFIX + addDays(today, -i)), DESK_REVISIT];
+        const root = `projects/${cfg.projectId}/databases/(default)/documents/boards/${board}/${DESK_STATS}`;
+        const res = await call(`https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents:batchGet?key=${cfg.apiKey}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ documents: ids.map((id) => `${root}/${id}`), mask: { fieldPaths: ["json"] } }),
+          cache: "no-store",
+        });
+        const got = (Array.isArray(res) ? res : []).map((r: any) => r?.found).filter(Boolean);
+        const docs = got.map((d: any) => ({ id: String(d.name || "").split("/").pop() || "", json: fieldsOf(d).json }));
+        return { counts: deskEventsFrom(docs), revisit: deskRevisitOkFrom(docs) };
+      }
       const docs: { id: string; json?: unknown }[] = [];
       let token = "";
       for (let n = 0; n < 30; n++) {

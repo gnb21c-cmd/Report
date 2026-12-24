@@ -114,6 +114,42 @@ describe("보고 앱 — 통합데스크 이벤트 입장 수 (deskStats/event-�
     vi.unstubAllGlobals();
   });
 
+  it("최근 7일만 (2026-12-24 클라우드 무료 읽기 한도): event-날짜 문서 + revisit 만 한 번에(batchGet) — 모음 전부를 읽지 않음", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T03:00:00Z")); // 한국 12:00
+    const calls: { url: string; body: any }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: any) => {
+        calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+        if (url.includes(":batchGet")) {
+          const names: string[] = JSON.parse(init.body).documents;
+          return {
+            ok: true,
+            json: async () =>
+              names.map((n) => {
+                const id = n.split("/").pop()!;
+                if (id === "event-2026-12-24") return { found: doc(id, ev("2026-12-24", 3)) };
+                if (id === "event-2026-12-21") return { found: doc(id, ev("2026-12-21", 7)) };
+                return { missing: n };
+              }),
+          } as any;
+        }
+        return { ok: false, status: 500, json: async () => ({}) } as any;
+      }),
+    );
+    const got = await firebaseSource({ apiKey: "k", projectId: "p" }, "board").deskEvents(7);
+    expect(got.counts).toEqual({ "2026-12-24": 3, "2026-12-21": 7 });
+    expect(calls.length).toBe(1);
+    expect(calls[0].url).toContain("/documents:batchGet?key=k");
+    const asked = calls[0].body.documents.map((n: string) => n.split("/").pop());
+    expect(asked).toEqual(["event-2026-12-24", "event-2026-12-23", "event-2026-12-22", "event-2026-12-21", "event-2026-12-20", "event-2026-12-19", "event-2026-12-18", "revisit"]);
+    expect(calls[0].body.documents[0]).toBe("projects/p/databases/(default)/documents/boards/board/deskStats/event-2026-12-24");
+    expect(calls[0].body.mask).toEqual({ fieldPaths: ["json"] });
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
   it("재방문 성공 (2026-10-27 사장님): 가장 최근 이벤트 글의 revisit 을 같이 — 그때(asOf) 붙임", async () => {
     const rv = (day: string, today: number, total: number) => JSON.stringify({ type: "astanakiz-event", v: 1, day, sentAt: `${day} 20:00`, count: 1, names: [], revisit: { from: "2026-10-26", today, total, days: { "2026-10-26": total - today, [day]: today } } });
     vi.stubGlobal(
