@@ -42,6 +42,8 @@ export class CloudError extends Error {
 
 /** 클라우드 요청 — 서버(그룹웨어) 먼저, 안 되면 Firebase (2026-12-24 서버 우선 단계 3 · core cloudRoute.ts). 로그인 주소는 그대로, 서버 주소가 비면 지금과 같이 Firebase 만 */
 const cloud = cloudFetcher({ server: import.meta.env.VITE_REPORT_SERVER || REPORT_SERVER });
+/** 화면 띠가 클라우드 길 상태(서버 · 멈춤 · 서버 모드)를 보려고 — main.tsx CloudNotice */
+export const cloudLink = cloud;
 
 async function http(url: string, init: RequestInit = {}): Promise<any> {
   let res: Response;
