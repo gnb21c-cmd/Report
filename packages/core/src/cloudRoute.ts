@@ -10,8 +10,10 @@
    ============================================================ */
 
 export const FIRESTORE_ORIGIN = "https://firestore.googleapis.com";
-/** 보고 자료 서버(그룹웨어) 주소 — 서버 길이 열리고 두 곳을 견준 뒤 넣음. 앱 빌드 때 VITE_REPORT_SERVER 가 있으면 그것이 이김 */
-export const REPORT_SERVER = "";
+/** 보고 자료 서버(그룹웨어) 주소 — 앱 빌드 때 VITE_REPORT_SERVER 가 있으면 그것이 이김
+ *  2026-12-24 켬: 서버 길 사본 맞추기 · 앱 요청 15가지 서버 대 Firebase 모두 같음 · 교차 출처 허락 확인 뒤
+ *  **2027-02-25 주소 옮기는 날 https://gw.alphavision.co.kr 로 바꿈** (astana.co.kr 은 02-26 만료) */
+export const REPORT_SERVER = "https://gw.astana.co.kr";
 /** 서버를 기다리는 시간 — 넘기면 Firebase 로 */
 export const SERVER_TIMEOUT_MS = 5000;
 /** 서버가 안 된 뒤 바로 Firebase 로 가는 동안 */
@@ -20,8 +22,9 @@ export const SERVER_DOWN_MS = 2 * 60_000;
 /** 서버 길이 열려도 **Firebase 에서 읽는 모음** — 키즈 통합데스크가 아직 Firebase 에 바로 쓰는 것 (2026-12-24 단계 3)
  *  서버 사본은 Firebase 에 바로 쓴 것을 낮 10분 · 밤 1시간마다 따라 받아, 서버에서 읽으면 데스크 실시간 현황이 늦어
  *  '통합데스크 소식 없음'(3분)이 잘못 뜸 → 단계 6(데스크가 서버로 보냄)이 끝나면 비움 */
-export const FIREBASE_ONLY = ["deskLive", "deskStats", "deskSync", "deskVisits", "surveyInbox"] as const;
-const ONLY_RE = new RegExp(`/boards/[^/]+/(?:${FIREBASE_ONLY.join("|")})(?:[/?:]|$)`);
+export const FIREBASE_ONLY = ["deskLive", "deskStats", "deskSync", "deskVisits", "surveyInbox", "plans"] as const;
+//   plans = 빵 계획 · floor/{키}/days = 현장 태블릿 사본: GitHub 빵 계획 예약이 Firebase 에 바로 씀 → 단계 4(서버가 계획을 셈)가 끝나면 뺌
+const ONLY_RE = new RegExp(`/boards/[^/]+/(?:${FIREBASE_ONLY.join("|")})(?:[/?:]|$)|/documents/floor/[^/]+/days(?:[/?:]|$)`);
 
 /** 이 요청은 Firebase 에서만 (데스크 문서 — 주소나 batchGet 문서 이름으로 봄) */
 export function firebaseOnly(url: string, body?: unknown): boolean {
