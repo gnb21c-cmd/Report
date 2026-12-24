@@ -1,6 +1,6 @@
 /* 보고 자료 클라우드 길 — 서버 먼저, 안 되면 Firebase (2026-12-24 서버 우선 단계 3) */
 import { describe, expect, it } from "vitest";
-import { cloudFetcher, serverUrl, SERVER_DOWN_MS } from "../src/cloudRoute";
+import { cloudFetcher, firebaseOnly, serverUrl, SERVER_DOWN_MS } from "../src/cloudRoute";
 
 const G = "https://firestore.googleapis.com/v1/projects/p/databases/(default)/documents/boards/b/reports/2026-12-24?key=k";
 const S = "https://gw.example/cloud/v1/projects/p/databases/(default)/documents/boards/b/reports/2026-12-24?key=k";
@@ -80,5 +80,27 @@ describe("cloudFetcher", () => {
     await c(G, { method: "PATCH", body: '{"fields":{}}' });
     expect(seen.map((x) => x.method)).toEqual(["PATCH", "PATCH"]);
     expect(seen.map((x) => x.body)).toEqual(['{"fields":{}}', '{"fields":{}}']);
+  });
+});
+
+describe("데스크 문서는 단계 6 전까지 Firebase 에서 (서버 사본이 늦을 수 있음)", () => {
+  const root = "https://firestore.googleapis.com/v1/projects/p/databases/(default)/documents";
+  it("deskLive · deskStats · deskSync · deskVisits · surveyInbox 는 서버로 안 보냄", () => {
+    for (const u of [`${root}/boards/b/deskLive/now?key=k`, `${root}/boards/b/deskStats/event-2026-12-24?key=k`, `${root}/boards/b/deskStats?pageSize=300&key=k`, `${root}/boards/b/deskSync/pos`, `${root}/boards/b/surveyInbox?pageSize=300&key=k`]) {
+      expect(firebaseOnly(u)).toBe(true);
+      expect(serverUrl(u, "https://gw.example")).toBeNull();
+    }
+    const body = JSON.stringify({ documents: ["projects/p/databases/(default)/documents/boards/b/deskStats/event-2026-12-24"] });
+    expect(serverUrl(`${root}:batchGet?key=k`, "https://gw.example", body)).toBeNull();
+  });
+  it("보고 · 계획 · 확정 · 마감 전 · 날씨 · 설정은 서버로", () => {
+    for (const c of ["reports/2026-12-24", "plans/2026-12-27", "orders/2026-12-27", "live/2026-12-24", "weather/2026-12-24", "settings/main", "config/naverAsk"]) {
+      expect(serverUrl(`${root}/boards/b/${c}`, "https://gw.example")).toBe(`https://gw.example/cloud/v1/projects/p/databases/(default)/documents/boards/b/${c}`);
+    }
+    expect(serverUrl(`${root}/boards/b:runQuery`, "https://gw.example")).not.toBeNull();
+    const body = JSON.stringify({ documents: ["projects/p/databases/(default)/documents/boards/b/reports/2026-12-24"] });
+    expect(serverUrl(`${root}:batchGet`, "https://gw.example", body)).not.toBeNull();
+    // 이름이 비슷해도 다른 모음은 서버로 (deskLiveX 같은 것)
+    expect(serverUrl(`${root}/boards/b/deskLiveX/now`, "https://gw.example")).not.toBeNull();
   });
 });
