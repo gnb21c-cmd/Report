@@ -1,6 +1,6 @@
 /* 보고 자료 클라우드 길 — 서버 먼저, 안 되면 Firebase (2026-12-24 서버 우선 단계 3) */
 import { describe, expect, it } from "vitest";
-import { cloudFetcher, firebaseOnly, serverUrl, SERVER_DOWN_MS } from "../src/cloudRoute";
+import { cloudFetcher, cloudNotice, firebaseOnly, serverUrl, SERVER_DOWN_MS } from "../src/cloudRoute";
 
 const G = "https://firestore.googleapis.com/v1/projects/p/databases/(default)/documents/boards/b/reports/2026-12-24?key=k";
 const S = "https://gw.example/cloud/v1/projects/p/databases/(default)/documents/boards/b/reports/2026-12-24?key=k";
@@ -116,5 +116,74 @@ describe("빵 계획 · 태블릿 사본은 단계 4 전까지 Firebase 에서 (
   it("서버 주소가 들어가 있음 (2026-12-24 켬)", async () => {
     const { REPORT_SERVER } = await import("../src/cloudRoute");
     expect(REPORT_SERVER).toMatch(/^https:\/\/gw\./);
+  });
+});
+
+describe("서버 모드 · 멈춤 상태 · 화면 띠 (단계 5 '서버가 주인' 준비)", () => {
+  const mem = (v: string | null = null) => {
+    const box = { v };
+    return { box, memory: { get: () => box.v, set: (x: string) => void (box.v = x) } };
+  };
+  const answering = (mode: string | null, serverBad: () => boolean) => async (url: string) => {
+    if (url.startsWith("https://gw.example")) {
+      if (serverBad()) return new Response("{}", { status: 503 });
+      return new Response("{}", { status: 200, headers: mode ? { "X-Cloud-Mode": mode } : {} });
+    }
+    return new Response("{}", { status: 200 });
+  };
+
+  it("서버 답 머리글 X-Cloud-Mode 를 기억 · 이 기기에 남김 · 모르는 값은 무시", async () => {
+    const { box, memory } = mem();
+    const c = cloudFetcher({ server: "https://gw.example", fetch: answering("master", () => false), memory });
+    expect(c.state()).toEqual({ way: "firebase", down: false, mode: null });
+    await c(G);
+    expect(c.state()).toEqual({ way: "server", down: false, mode: "master" });
+    expect(box.v).toBe("master");
+    const c2 = cloudFetcher({ server: "https://gw.example", fetch: answering("weird", () => false), memory });
+    expect(c2.state().mode).toBe("master"); // 새로 열어도 기억
+    await c2(G);
+    expect(c2.state().mode).toBe("master"); // 모르는 값은 그대로
+  });
+
+  it("서버가 안 되면 down · 2분 동안 그대로 · 다시 답하면 풀림 · 바뀔 때마다 알림", async () => {
+    let t = 1_000;
+    let bad = true;
+    const { memory } = mem("master");
+    const c = cloudFetcher({ server: "https://gw.example", fetch: answering("master", () => bad), memory, now: () => t });
+    let n = 0;
+    const off = c.subscribe(() => n++);
+    await c(G);
+    expect(c.state()).toEqual({ way: "firebase", down: true, mode: "master" });
+    expect(n).toBe(1);
+    t += 1000;
+    await c(G); // 2분 안 — 상태 그대로, 알림 없음
+    expect(c.state().down).toBe(true);
+    expect(n).toBe(1);
+    t += SERVER_DOWN_MS;
+    bad = false;
+    await c(G);
+    expect(c.state()).toEqual({ way: "server", down: false, mode: "master" });
+    expect(n).toBe(2);
+    off();
+    bad = true;
+    t += SERVER_DOWN_MS;
+    await c(G);
+    expect(n).toBe(2); // 그만둔 뒤엔 안 부름
+  });
+
+  it("Firebase 에서만 읽는 문서는 상태를 안 바꿈", async () => {
+    const { memory } = mem();
+    const c = cloudFetcher({ server: "https://gw.example", fetch: answering("mirror", () => false), memory });
+    await c(G);
+    await c("https://firestore.googleapis.com/v1/projects/p/databases/(default)/documents/boards/b/deskLive/now?key=k");
+    expect(c.state()).toEqual({ way: "server", down: false, mode: "mirror" });
+  });
+
+  it("띠 = 서버가 주인인데 서버가 안 될 때만 (사본 맞추기 · 서버가 답함 · 모름이면 Firebase 도 지금 자료라 없음)", () => {
+    expect(cloudNotice({ way: "firebase", down: true, mode: "master" })).toMatch(/어젯밤 마감까지/);
+    expect(cloudNotice({ way: "firebase", down: true, mode: "master" })).not.toMatch(/합쳐집니다/);
+    expect(cloudNotice({ way: "firebase", down: true, mode: "master" }, true)).toMatch(/서버가 돌아오면 서버로 합쳐집니다/);
+    for (const mode of ["mirror", "serve", "off", null] as const) expect(cloudNotice({ way: "firebase", down: true, mode })).toBeNull();
+    expect(cloudNotice({ way: "server", down: false, mode: "master" })).toBeNull();
   });
 });

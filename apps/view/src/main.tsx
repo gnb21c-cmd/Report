@@ -1,6 +1,8 @@
-import { StrictMode } from "react";
+import { StrictMode, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { cloudNotice } from "@report/core";
 import { App } from "./App";
+import { cloudLink } from "./data/firebase";
 import "./styles.css";
 
 // 새 버전이 깔리면(배포 뒤) 한 번 저절로 다시 열어 새 화면으로 — 예전 화면이 남아 바뀐 것이 늦게 보이지 않게
@@ -18,8 +20,21 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+/** 서버가 주인(단계 5)인데 사무실 서버가 안 돼 Firebase(비상 사본)로 넘어갔을 때만 맨 위 띠 — 그 밖에는 아무것도 안 그림 (그룹웨어 docs/SERVER_FIRST.md 8장) */
+function CloudNotice() {
+  const st = useSyncExternalStore(cloudLink.subscribe, cloudLink.state);
+  const text = cloudNotice(st);
+  if (!text) return null;
+  return (
+    <div role="status" style={{ background: "#FFF4E0", color: "#7A4A00", borderBottom: "1px solid #F0CF94", padding: "8px 12px", fontSize: 13, lineHeight: 1.45, textAlign: "center", wordBreak: "keep-all" }}>
+      {text}
+    </div>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
+    <CloudNotice />
     <App />
   </StrictMode>,
 );

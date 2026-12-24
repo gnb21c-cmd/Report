@@ -45,19 +45,89 @@ export interface CloudFetchOptions {
   now?: () => number;
   timeoutMs?: number;
   downMs?: number;
+  /** 서버 모드를 기억하는 자리 (기본 = 브라우저 localStorage, 없으면 기억 안 함) */
+  memory?: ModeMemory;
+}
+
+/** 서버 길 모드 — 서버가 답 머리글 X-Cloud-Mode 로 알려 줌 (그룹웨어 docs/SERVER_FIRST.md 7 · 8장) */
+export type CloudMode = "off" | "mirror" | "serve" | "master";
+const MODES: readonly string[] = ["off", "mirror", "serve", "master"];
+/** 마지막으로 본 서버 모드를 이 기기에 기억하는 자리 (앱을 새로 열었는데 서버가 멈춰 있어도 알 수 있게) */
+export const CLOUD_MODE_KEY = "av.cloudMode";
+
+export interface CloudState {
+  /** 마지막 요청이 간 곳 */
+  way: "server" | "firebase";
+  /** 서버에 물었는데 답이 없었음 (5xx · 끊김 · 시간 넘김) — 다음에 서버가 답하면 풀림 */
+  down: boolean;
+  /** 마지막으로 본 서버 모드 (서버가 머리글을 안 주면 null) */
+  mode: CloudMode | null;
 }
 
 export type CloudFetch = ((url: string, init?: RequestInit) => Promise<Response>) & {
   /** 마지막 요청이 간 곳 */
   way(): "server" | "firebase";
+  state(): CloudState;
+  /** 상태가 바뀔 때마다 부름 — 돌려준 함수를 부르면 그만 */
+  subscribe(cb: () => void): () => void;
+};
+
+/** 화면 띠 문구 — 서버가 주인(master)인데 서버가 안 돼 Firebase 로 넘어갔을 때만 (그 밖에는 Firebase 도 지금 자료라 띠 없음)
+ *  writes = 그 앱에서 자료를 넣음 (a · 매니저 앱) */
+export function cloudNotice(st: CloudState, writes = false): string | null {
+  if (!st.down || st.mode !== "master") return null;
+  return (
+    "사무실 서버에 연결되지 않아 비상 사본으로 보는 중입니다 — 어젯밤 마감까지의 자료라 오늘 숫자는 빠져 있을 수 있습니다." +
+    (writes ? " 지금 넣는 것은 비상 사본에 저장되고, 서버가 돌아오면 서버로 합쳐집니다." : "")
+  );
+}
+
+interface ModeMemory {
+  get(): string | null;
+  set(v: string): void;
+}
+const browserMemory: ModeMemory = {
+  get() {
+    try {
+      return (globalThis as { localStorage?: Storage }).localStorage?.getItem(CLOUD_MODE_KEY) ?? null;
+    } catch {
+      return null;
+    }
+  },
+  set(v) {
+    try {
+      (globalThis as { localStorage?: Storage }).localStorage?.setItem(CLOUD_MODE_KEY, v);
+    } catch {
+      /* 저장 못 해도 이번 화면에서는 기억 */
+    }
+  },
+};
+const asMode = (v: string | null | undefined): CloudMode | null => {
+  const m = (v || "").trim().toLowerCase();
+  return MODES.includes(m) ? (m as CloudMode) : null;
 };
 
 /** fetch 대신 쓰는 것 — 서버 먼저, 안 되면 Firebase */
 export function cloudFetcher(opts: CloudFetchOptions = {}): CloudFetch {
   const f = opts.fetch || ((url: string, init?: RequestInit) => fetch(url, init));
   const now = opts.now || (() => Date.now());
+  const memory = opts.memory || browserMemory;
   let downUntil = 0;
-  let last: "server" | "firebase" = "firebase";
+  let st: CloudState = { way: "firebase", down: false, mode: asMode(memory.get()) };
+  const subs = new Set<() => void>();
+  const set = (next: Partial<CloudState>) => {
+    const n = { ...st, ...next };
+    if (n.way === st.way && n.down === st.down && n.mode === st.mode) return;
+    if (n.mode && n.mode !== st.mode) memory.set(n.mode);
+    st = n;
+    for (const cb of [...subs]) {
+      try {
+        cb();
+      } catch {
+        /* 화면 쪽 오류는 길에 안 번지게 */
+      }
+    }
+  };
   const go = async (url: string, init?: RequestInit): Promise<Response> => {
     const s = serverUrl(url, opts.server, init?.body);
     if (s && now() >= downUntil) {
@@ -66,7 +136,7 @@ export function cloudFetcher(opts: CloudFetchOptions = {}): CloudFetch {
       try {
         const res = await f(s, ctl ? { ...init, signal: ctl.signal } : init);
         if (res.status < 500) {
-          last = "server";
+          set({ way: "server", down: false, mode: asMode(res.headers?.get?.("x-cloud-mode")) ?? st.mode });
           return res;
         }
       } catch {
@@ -75,9 +145,19 @@ export function cloudFetcher(opts: CloudFetchOptions = {}): CloudFetch {
         if (timer) clearTimeout(timer);
       }
       downUntil = now() + (opts.downMs ?? SERVER_DOWN_MS);
+      set({ way: "firebase", down: true });
+      return f(url, init);
     }
-    last = "firebase";
+    // 서버가 안 돼 기다리는 2분 동안은 down 그대로 · Firebase 에서만 읽는 문서(FIREBASE_ONLY)는 상태를 안 바꿈
+    if (s) set({ way: "firebase" });
     return f(url, init);
   };
-  return Object.assign(go, { way: () => last });
+  return Object.assign(go, {
+    way: () => st.way,
+    state: () => st,
+    subscribe(cb: () => void) {
+      subs.add(cb);
+      return () => void subs.delete(cb);
+    },
+  });
 }
