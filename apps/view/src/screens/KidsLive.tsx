@@ -7,7 +7,7 @@
      번호를 누르면 손님 이름 · 전화번호 그대로 (열쇠 미반납 때 관리자가 전화 — 사장님 지시)
    ============================================================ */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { count, deskLiveAgeMin, deskLiveSales, deskLiveSlotNow, deskNaverCheck, DESK_LIVE_STALE_MIN, kidsOverPaid, rentalLabel, todayKst, won, type Board, type DeskHolder, type DeskLive, type DeskNaverCheck, type KidsRental } from "@report/core";
+import { count, deskLiveAgeMin, deskLiveSales, deskLiveSlotNow, deskNaverCheck, deskLiveStaleMin, kidsOverPaid, rentalLabel, todayKst, won, type Board, type DeskHolder, type DeskLive, type DeskNaverCheck, type KidsRental } from "@report/core";
 import { deskLiveNow, deskRentalDay } from "../data/firebase";
 
 const KIND: Record<DeskHolder["kind"], string> = { n: "네이버", w: "현장", s: "서비스 키" };
@@ -124,7 +124,7 @@ export function KidsLive({ board, onBack }: { board: Board; onBack: () => void }
         )}
         {err && <div className="banner">{err}</div>}
         {live && live.day !== today && <div className="banner">오늘 현황이 아직 없어요 — 마지막 현황은 {md(live.day)} {live.at.slice(11, 16)} (키즈 POS 통합데스크가 켜지면 바로 보여요)</div>}
-        {live && live.day === today && age > DESK_LIVE_STALE_MIN && <div className="banner">통합데스크 소식이 {count(age)}분째 없어요 — 키즈 POS 가 꺼졌거나 인터넷이 끊겼을 수 있어요</div>}
+        {live && live.day === today && age > deskLiveStaleMin() && <div className="banner">통합데스크 소식이 {count(age)}분째 없어요 — 키즈 POS 가 꺼졌거나 인터넷이 끊겼을 수 있어요</div>}
         {chk && !chk.ok && (
           <div className="banner klive-guard" role="alert">
             통합데스크가 네이버 예약을 덜 읽은 순간이에요 (통합데스크 {count(chk.desk)}장 · 포스 {kstHm(chk.at)} 수집 {count(chk.pos ?? 0)}장). 네이버 숫자는 포스 수집으로 보여 드리고, 통합데스크가 네이버를 다시 불러오면(30분 안) 저절로 돌아와요.

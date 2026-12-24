@@ -13,6 +13,13 @@ import { parseRevisitOk, type DeskRevisitOk } from "./deskEvent";
 export const DESK_LIVE = "deskLive";
 /** 이만큼(분) 넘게 새 현황이 없으면 '통합데스크 소식 없음' — 통합데스크는 1분마다 보냄 */
 export const DESK_LIVE_STALE_MIN = 3;
+/** 새벽(한국 0 ~ 8시) — 통합데스크가 바뀐 것이 없으면 10분마다만 보냄 (2026-12-24 클라우드 무료 한도 · 데스크 세션 요청) → '소식 없음'은 15분 넘을 때만 */
+export const DESK_LIVE_NIGHT = { from: 0, to: 8, staleMin: 15 } as const;
+/** 지금 '통합데스크 소식 없음'으로 볼 분 — 새벽은 15분, 그 밖은 3분 */
+export function deskLiveStaleMin(now: Date = new Date()): number {
+  const h = new Date(now.getTime() + 9 * 3600e3).getUTCHours();
+  return h >= DESK_LIVE_NIGHT.from && h < DESK_LIVE_NIGHT.to ? DESK_LIVE_NIGHT.staleMin : DESK_LIVE_STALE_MIN;
+}
 
 export type DeskKeyColor = "in" | "pink" | "red";
 export interface DeskKey {
