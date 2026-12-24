@@ -94,7 +94,7 @@ describe("데스크 문서는 단계 6 전까지 Firebase 에서 (서버 사본�
     expect(serverUrl(`${root}:batchGet?key=k`, "https://gw.example", body)).toBeNull();
   });
   it("보고 · 계획 · 확정 · 마감 전 · 날씨 · 설정은 서버로", () => {
-    for (const c of ["reports/2026-12-24", "plans/2026-12-27", "orders/2026-12-27", "live/2026-12-24", "weather/2026-12-24", "settings/main", "config/naverAsk"]) {
+    for (const c of ["reports/2026-12-24", "orders/2026-12-27", "live/2026-12-24", "weather/2026-12-24", "settings/main", "config/naverAsk"]) {
       expect(serverUrl(`${root}/boards/b/${c}`, "https://gw.example")).toBe(`https://gw.example/cloud/v1/projects/p/databases/(default)/documents/boards/b/${c}`);
     }
     expect(serverUrl(`${root}/boards/b:runQuery`, "https://gw.example")).not.toBeNull();
@@ -102,5 +102,19 @@ describe("데스크 문서는 단계 6 전까지 Firebase 에서 (서버 사본�
     expect(serverUrl(`${root}:batchGet`, "https://gw.example", body)).not.toBeNull();
     // 이름이 비슷해도 다른 모음은 서버로 (deskLiveX 같은 것)
     expect(serverUrl(`${root}/boards/b/deskLiveX/now`, "https://gw.example")).not.toBeNull();
+  });
+});
+
+describe("빵 계획 · 태블릿 사본은 단계 4 전까지 Firebase 에서 (GitHub 예약이 Firebase 에 바로 씀)", () => {
+  const root = "https://firestore.googleapis.com/v1/projects/p/databases/(default)/documents";
+  it("plans · floor/{키}/days 는 Firebase, floor 의 work · fails 는 서버", () => {
+    expect(serverUrl(`${root}/boards/b/plans/2026-12-27`, "https://gw.example")).toBeNull();
+    expect(serverUrl(`${root}/floor/k123/days/2026-12-27`, "https://gw.example")).toBeNull();
+    expect(serverUrl(`${root}/floor/k123/work/now`, "https://gw.example")).not.toBeNull();
+    expect(serverUrl(`${root}/floor/k123/fails/2026-12-24`, "https://gw.example")).not.toBeNull();
+  });
+  it("서버 주소가 들어가 있음 (2026-12-24 켬)", async () => {
+    const { REPORT_SERVER } = await import("../src/cloudRoute");
+    expect(REPORT_SERVER).toMatch(/^https:\/\/gw\./);
   });
 });
