@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { addDays, Board, dayRange, kidsMonth, kidsTickets, sampleReports, weekday } from "../src";
+import { addDays, Board, dayRange, kidsMonth, sampleReports, weekday } from "../src";
 
 /* 2026-12-10 사장님 — 키즈입장 상세: 금액 옆 입장객 · 작년 같은 날(364일 전) 입장객,
    이달 키즈 입장료 누적 · 입장객 누적을 작년 같은 달(달력 날짜)과 한 그래프에 (지어낸 견본 자료) */
 
 const board = new Board(sampleReports("2025-11-01", "2026-12-10"));
 const sumFee = (from: string, to: string) => board.range(from, to).box.키즈입장료;
-const sumPeople = (from: string, to: string) => dayRange(from, to).reduce((a, d) => a + kidsTickets(board.day(d)), 0);
+// 입장객 = metrics kidsPeople (2026-04 부터 네이버 + 현장 + 이벤트 · 그 전은 카페에서 쓴 키즈 교환권 장 수 — 2026-12-28 사장님)
+const sumPeople = (from: string, to: string) => dayRange(from, to).reduce((a, d) => a + board.day(d).kidsPeople, 0);
 
 describe("금액 상자 옆 — 그날 입장객 · 작년 같은 날", () => {
   const k = kidsMonth(board, "2026-12-10");
@@ -18,7 +19,8 @@ describe("금액 상자 옆 — 그날 입장객 · 작년 같은 날", () => {
   it("작년 같은 날 = 364일 전 (같은 요일 — 금액 상자 비교 날)", () => {
     expect(k.day.ly.date).toBe("2025-12-11");
     expect(weekday(k.day.ly.date)).toBe(weekday("2026-12-10"));
-    expect(k.day.ly.people).toBe(kidsTickets(board.day("2025-12-11")));
+    expect(k.day.ly.people).toBe(board.day("2025-12-11").kidsPeople);
+    expect(k.day.ly.people).toBe((board.report("2025-12-11")!.cafe!.kidsCoupon || 0) / 30000);
   });
 });
 
@@ -46,7 +48,7 @@ describe("이달 누적 — 올해 1일 ~ 마감일 · 작년 같은 달 1일 ~ 
     expect(k.fee.lyFull).toBe(sumFee("2025-12-01", "2025-12-31"));
     expect(k.fee.ly[30]).toBe(k.fee.lyFull);
   });
-  it("입장객 누적 = 그날까지 네이버 + 현장 + 이벤트 합", () => {
+  it("입장객 누적 = 그날까지 입장객 합 (작년 교환권 시절은 카페 교환권 장 수)", () => {
     expect(k.people.cur[9]).toBe(sumPeople("2026-12-01", "2026-12-10"));
     expect(k.people.sum).toBe(k.people.cur[9]);
     expect(k.people.lySum).toBe(sumPeople("2025-12-01", "2025-12-10"));
@@ -82,9 +84,9 @@ describe("작년 자료가 없거나 모자라면 견주지 않음", () => {
     expect(k.people.lySum).toBeNull();
     expect(k.fee.lySum).toBeNull();
     // 한 달 전체는 25일 / 31일 = 80.6% → 견줌
-    expect(k.people.lyFull).toBe(dayRange("2025-12-07", "2025-12-31").reduce((a, d) => a + kidsTickets(part.day(d)), 0));
+    expect(k.people.lyFull).toBe(dayRange("2025-12-07", "2025-12-31").reduce((a, d) => a + part.day(d).kidsPeople, 0));
     expect(k.people.ly[5]).toBe(0);
-    expect(k.people.ly[6]).toBe(kidsTickets(part.day("2025-12-07")));
+    expect(k.people.ly[6]).toBe(part.day("2025-12-07").kidsPeople);
   });
   it("이달 자료가 아직 없으면 올해 선은 비움", () => {
     const k = kidsMonth(board, "2027-01-03");

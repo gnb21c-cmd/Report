@@ -47,12 +47,14 @@ describe("키즈 칸", () => {
     expect(LY_DAYS).toBe(364);
     expect(b.ly.date).toBe("2025-12-02");
     expect(new Date("2025-12-02T00:00:00Z").getUTCDay()).toBe(new Date("2026-12-01T00:00:00Z").getUTCDay());
-    expect(b.ly.people).toBe(kidsTickets(board.day("2025-12-02")));
+    // 작년(교환권 시절)은 카페에서 쓴 키즈 교환권 장 수 — 입장객 비교 화면과 같은 수 (2026-12-28 사장님)
+    expect(b.ly.people).toBe(board.day("2025-12-02").kidsPeople);
+    expect(b.ly.people).toBe((board.report("2025-12-02")!.cafe!.kidsCoupon || 0) / 30000);
     const dec = dayRange("2025-12-01", "2025-12-31").filter(
       (d) => board.report(d)?.kids || board.report(d)?.naver,
     );
     expect(b.ly.month).toBe("2025-12");
-    expect(b.ly.monthPeople).toBe(dec.reduce((a, d) => a + kidsTickets(board.day(d)), 0));
+    expect(b.ly.monthPeople).toBe(dec.reduce((a, d) => a + board.day(d).kidsPeople, 0));
   });
 
   it("작년 자료가 없으면 null", () => {

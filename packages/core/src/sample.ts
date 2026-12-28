@@ -3,7 +3,7 @@
    C 가 합친 모양(DayReport) 그대로: 카페 · 키즈 영수증 계산 결과 + 네이버 시간대 입력
    ============================================================ */
 import { addDays, dayRange, weekday } from "./dates";
-import { isOffDay, kidsPrice } from "./rules";
+import { isOffDay, kidsPrice, KIDS_SALES_FROM, OLD_VOUCHER_PRICE } from "./rules";
 import { HOURS, NAVER_SLOTS, type DayReport, type ProductTuple, type StorePart } from "./part";
 import type { Sector } from "./classify";
 import { CASH_ACCOUNTS, type CashPart, type CashRow } from "./cash";
@@ -275,7 +275,14 @@ export function sampleReports(from: string, to: string): DayReport[] {
     const cash = date >= addDays(to, -45) ? cashDay(date) : undefined;
     // 자판기 · 네컷 · 주차 — 나이스로 바뀐 2026-07-01 부터 건별 시각까지
     const extra = date >= "2026-07-01" ? extraDay(date) : undefined;
-    out.push({ date, cafe: cafePart(date), kids, naver, ...(cash ? { cash } : {}), ...(extra ? { extra } : {}), meta: { cafe: { by: "체험판", at }, kids: { by: "체험판", at }, naver: { by: "체험판", at }, ...(cash ? { cash: { by: "체험판", at } } : {}), ...(extra ? { extra: { by: "체험판", at } } : {}) }, at });
+    // 교환권 방식(2026-03 까지) — 입장 손님이 받은 카페 교환권을 카페에서 씀 (가끔 안 쓰거나 다른 날 것을 씀, 지어낸 수)
+    const cafe = cafePart(date);
+    if (date < KIDS_SALES_FROM) {
+      const used = Math.max(0, (kids.kids?.issued || 0) + Math.round((rand(date + "vouch") - 0.5) * 4));
+      cafe.kidsCoupon = used * OLD_VOUCHER_PRICE;
+      cafe.voucher += used * OLD_VOUCHER_PRICE;
+    }
+    out.push({ date, cafe, kids, naver, ...(cash ? { cash } : {}), ...(extra ? { extra } : {}), meta: { cafe: { by: "체험판", at }, kids: { by: "체험판", at }, naver: { by: "체험판", at }, ...(cash ? { cash: { by: "체험판", at } } : {}), ...(extra ? { extra: { by: "체험판", at } } : {}) }, at });
   }
   return out;
 }
