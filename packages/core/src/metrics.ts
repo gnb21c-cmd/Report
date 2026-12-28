@@ -12,6 +12,7 @@
        · 현장 입장권 = 키즈 POS 에서 돈을 받은 입장권 (반품은 지워짐)
        · 이벤트 무료입장 = 0원 쿠폰 입장 (장 수만 셈, 입장료·잔 수에 안 들어감)
        · 총 입장권 수 = 네이버 + 현장 + 이벤트 무료입장 (kidsTickets — 보여 주기만)
+       · 입장객 총 수 (kidsPeople — 입장객 화면) = 2026-04 부터 위 총 입장권 수 · 그 전(교환권 방식)은 카페에서 쓴 키즈 교환권 장 수 (2026-12-28 사장님)
    - 총매출 = 위 다섯 상자의 합 (상품권·교환권 결제는 결제 수단이라 빼지 않음)
    - 카페아스타나 방문인원 = 카페 음료·맥주 잔 수 × 0.96 (날마다 반올림), 1인 평균소비 = 총매출 ÷ 방문인원
    여러 날(누계)은 날마다의 값을 더함 (1인 평균은 합계 ÷ 합계)
@@ -98,6 +99,10 @@ export interface Metrics {
   walkIn: number;
   walkInPosNet: number;
   eventFree: number;
+  /** 교환권 방식 날(2026-03 까지) 카페에서 쓴 키즈 교환권 장 수 = 카페 POS 키즈 교환권 사용액 ÷ 그날 교환권 값 (2026-12-28 사장님) */
+  kidsVoucherUsed: number;
+  /** 키즈 입장객 총 수 (보여 주기 — kidsPeople) = 2026-04 부터 네이버 + 현장 + 이벤트 무료 · 그 전은 카페에서 쓴 교환권 장 수 */
+  kidsPeople: number;
   fee: { naver: number; walkIn: number };
   kidsOtherNet: number;
   /** 키즈 POS 의 열쇠 분실 · 인원추가 — 기타에서 키즈입장에 옮긴 금액 */
@@ -136,6 +141,8 @@ function empty(from: string, to: string): Metrics {
     walkIn: 0,
     walkInPosNet: 0,
     eventFree: 0,
+    kidsVoucherUsed: 0,
+    kidsPeople: 0,
     fee: { naver: 0, walkIn: 0 },
     kidsOtherNet: 0,
     kidsFees: 0,
@@ -160,6 +167,13 @@ export function valueOf(m: Metrics, key: MetricKey): number | null {
 /** 키즈 총 입장권 수 = 네이버 판매 + 현장 판매 + 이벤트 무료입장 (보여 주기만 — 매출 계산에는 안 씀) */
 export function kidsTickets(m: Metrics): number {
   return m.naver + m.walkIn + m.eventFree;
+}
+
+/** 그날 키즈 입장객 자료가 있는지 — 2026-04 부터 키즈 POS 또는 네이버, 교환권 방식(그 전)은 카페 POS 도 있어야 (교환권을 카페에서 셈) */
+export function kidsPeopleHas(board: Board, d: string): boolean {
+  const r = board.report(d);
+  if (!r?.kids && !r?.naver) return false;
+  return kidsSales(d) || !!r.cafe;
 }
 
 /** 매출 자료(카페 · 키즈)가 하나라도 있는지 */
@@ -335,6 +349,14 @@ export class Board {
     // 통장으로 받은 대관료 (어린이집 · 유치원)
     m.rental += rentalIn(r?.cash);
     m.box.키즈입장료 = m.fee.naver + m.fee.walkIn - m.kidsCoupon + m.rental + m.kidsFees;
+    // 입장객 총 수 (2026-12-28 사장님) — 교환권 방식(2026-03 까지)은 카페에서 쓴 키즈 교환권 장 수:
+    //   카페 POS 키즈 교환권 사용액 ÷ 그날 교환권 값 (2025-01 평일처럼 그날 입장 발행의 절반 넘게 2만원 표면 2만원, 아니면 3만원)
+    //   카페 자료가 없는 날은 0 (kidsPeopleHas 가 그날을 '자료 없음'으로 뺌)
+    if (!kidsSales(date)) {
+      const v20 = m.issued > 0 && i20 * 2 > m.issued;
+      m.kidsVoucherUsed = Math.round(m.kidsCoupon / (v20 ? 20000 : OLD_VOUCHER_PRICE));
+      m.kidsPeople = m.kidsVoucherUsed;
+    } else m.kidsPeople = m.naver + m.walkIn + m.eventFree;
     // POS 밖 매출 (자판기 · 인생네컷 · 주차 — VAN 승인 내역) → 기타
     if (r?.extra) for (const k of EXTRA_KINDS) m.extra[k] += r.extra[k] || 0;
     // 자판기 = VAN 승인 + 키즈 POS 음료 · 자판기상품 (위에서 더함)
@@ -374,6 +396,8 @@ export class Board {
       m.walkIn += x.walkIn;
       m.walkInPosNet += x.walkInPosNet;
       m.eventFree += x.eventFree;
+      m.kidsVoucherUsed += x.kidsVoucherUsed;
+      m.kidsPeople += x.kidsPeople;
       m.fee.naver += x.fee.naver;
       m.fee.walkIn += x.fee.walkIn;
       m.kidsOtherNet += x.kidsOtherNet;

@@ -2,12 +2,13 @@
    보고 앱 B 첫 화면 키즈 칸 — 그룹웨어 '오늘 실시간정보' 아스타나키즈 칸과 같게 (2026-12-01 사장님: 이벤트 무료입장은 이제 없음)
    ① 띠 'YY년 M월 D일 아스타나키즈 (예정) 총 이용자수 N명 (현재 이용완료 n명)'
    ② 네이버 판매 = 이용완료 + 입장 전  ③ 네이버 신규예약(입장 전 포함)  ④ 현장 판매  ⑤ 작년 같은 날(364일 전 · 같은 요일) · 작년 그달 합계
+     (입장객 비교 화면과 같은 수 — 2026-03 까지는 카페에서 쓴 키즈 교환권 장 수, 2026-12-28 사장님)
    - 입장 전(오늘 네이버 확정 예약)은 통합데스크 1분 현황(deskLive/now)으로: 지금 네이버 전체(이용완료 + 확정) − 보고 앱 이용완료(15분 수집)
      → 15분 칸 사이에 들어온 손님도 빠지지 않음 · 현황이 20분 넘게 안 오면 모름(입장한 것만)
    - 그룹웨어는 자기 15분 수집의 확정 칸을 씀 (그 숫자는 보고 클라우드에 안 올라옴)
    ============================================================ */
 import { addDays, dayRange } from "./dates";
-import { kidsTickets, type Board } from "./metrics";
+import { kidsPeopleHas, kidsTickets, type Board } from "./metrics";
 
 /** 작년 같은 날 = 364일 전 (같은 주 · 같은 요일) */
 export const LY_DAYS = 364;
@@ -40,10 +41,8 @@ export interface KidsBand {
   ly: { date: string; people: number | null; month: string; monthPeople: number | null };
 }
 
-const kidsDay = (board: Board, d: string) => {
-  const r = board.report(d);
-  return r?.kids || r?.naver ? kidsTickets(board.day(d)) : null;
-};
+/** 작년 같은 날 · 작년 그달 입장객 — 입장객 비교 화면과 같은 수 (metrics kidsPeople — 2026-03 까지는 카페에서 쓴 키즈 교환권 장 수, 2026-12-28 사장님) */
+const kidsDay = (board: Board, d: string) => (kidsPeopleHas(board, d) ? board.day(d).kidsPeople : null);
 
 /** 입장 전 오늘 예약 — 통합데스크 현황(오늘 · 20분 안)의 네이버 이용완료 + 확정 − 보고 앱 이용완료 (모르면 null) */
 export function deskPending(

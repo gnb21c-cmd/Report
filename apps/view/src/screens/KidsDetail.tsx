@@ -7,7 +7,7 @@
    현장 판매 수 · 이벤트 무료입장: 1일 ~ 말일 막대 (작년 = 회색, 올해 = 빨강)
    네이버 판매 수 맨 위 재방문 간격 (2026-10-19 사장님): 통합데스크 일수 모음 — 지난 30일 한 줄 + 과거 · 이벤트 반반 많은 순 10개
    키즈 입장객 비교 (2026-12-17 사장님): 첫 화면 키즈 칸 '작년 같은 날'을 누르면 — 작년 · 올해 입장객 총 수(네이버 + 현장 + 이벤트,
-     2026-03 까지 교환권 방식은 교환권 총 수량)를 일일 · 월간 · 누적으로 (packages/core/src/kidsCompare.ts)
+     2026-03 까지 교환권 방식은 카페에서 쓴 키즈 교환권 장 수 — 2026-12-28)를 일일 · 월간 · 누적으로 (packages/core/src/kidsCompare.ts)
      네이버 판매 수 화면은 네이버끼리만 견줌 → 맨 위에서 이 화면으로
    ============================================================ */
 import { useEffect, useMemo, useState } from "react";
@@ -443,12 +443,13 @@ function lyNote(row: PeopleRow, live: boolean) {
   );
 }
 
-/** 무엇을 더했나 — 네이버 · 현장 · 이벤트 (교환권 시절은 교환권 총 수량) */
+/** 무엇을 더했나 — 교환권 시절(2026-03 까지)은 카페에서 쓴 교환권 장 수, 2026-04 부터 네이버 · 현장 · 이벤트 (2026-12-28 사장님) */
 function PartsTable({ now, ly, ok, live }: { now: PeopleSum; ly: PeopleSum; ok: boolean; live: boolean }) {
   const rows: [string, (s: PeopleSum) => number][] = [
+    ...(now.voucher > 0 || ly.voucher > 0 ? ([["카페 교환권 사용", (s: PeopleSum) => s.voucher]] as [string, (s: PeopleSum) => number][]) : []),
     ["네이버", (s) => s.naver],
     ["현장 판매", (s) => s.walkIn],
-    ["이벤트 무료", (s) => s.eventFree],
+    ["이벤트 무료 (한가위 등)", (s) => s.eventFree],
   ];
   const diff = (a: number, b: number) => (ok && !live ? `${a - b > 0 ? "+" : ""}${count(a - b)}` : "—");
   return (
@@ -501,8 +502,6 @@ export function KidsPeopleDetail(props: { board: Board; live?: boolean; pending?
   const part = per === "day" ? k.day : per === "month" ? k.month : k.year;
   const partLive = live && per === "day";
   const span = (s: PeopleSum) => (s.from === s.to ? mdw(s.from) : `${md(s.from)} ~ ${md(s.to)}`);
-  // 올해 기간에 교환권 시절(2026-03 까지)이 섞였는지 — 누적 1 ~ 3월
-  const curVoucher = part.now.voucher;
   return (
     <>
       <DetailHeader title="키즈 입장객 비교" {...props} />
@@ -513,7 +512,7 @@ export function KidsPeopleDetail(props: { board: Board; live?: boolean; pending?
           </div>
         )}
         <p className="note people-rule">
-          입장객 총 수 = 네이버 + 현장 판매 + 이벤트 무료입장 · 2026년 3월까지(교환권 방식)는 교환권 총 수량 = 네이버 교환권 + 현장 구매 교환권
+          입장객 총 수 = 2026년 4월부터 네이버 + 키즈 POS 현장 판매 + 이벤트 무료입장(한가위 등) · 2026년 3월까지(교환권 방식 — 작년 전체 · 올해 1 ~ 3월)는 카페에서 쓴 키즈 교환권 장 수
         </p>
         <div className="stats three people-stats">
           <Stat label={<>일일 · {mdw(date)}</>} value={k.day.now.days ? count(k.day.now.people, "명") : "—"} note={lyNote(k.day, live)} />
@@ -530,12 +529,9 @@ export function KidsPeopleDetail(props: { board: Board; live?: boolean; pending?
             {per === "month" && k.month.lyFullOk ? ` · 작년 ${Number(k.month.lyFull.from.slice(5, 7))}월 전체 ${count(k.month.lyFull.people, "명")}` : ""}
           </p>
           <PartsTable now={part.now} ly={part.ly} ok={part.ok} live={partLive} />
-          {part.ly.voucher > 0 && (
-            <p className="note">
-              {part.ly.voucher < part.ly.naver + part.ly.walkIn ? "작년 중 3월까지는" : "작년은"} 교환권 방식 — 네이버 = 네이버 교환권 · 현장 판매 = 현장 구매 교환권 (교환권 총 수량 {count(part.ly.voucher, "장")})
-            </p>
+          {(part.now.voucher > 0 || part.ly.voucher > 0) && (
+            <p className="note">카페 교환권 사용 = 카페 POS 키즈 교환권 사용액 ÷ 교환권 값 (2025년 1월 평일 2만원 · 그 밖 3만원)</p>
           )}
-          {curVoucher > 0 && <p className="note">올해 1 ~ 3월(교환권 방식) {count(curVoucher, "장")}은 교환권 총 수량</p>}
           {!part.ok && part.ly.days > 0 && <p className="note">작년 같은 기간 자료가 {count(part.ly.days, "일")}치뿐이라 증감은 보이지 않음</p>}
         </section>
         <ChartCard

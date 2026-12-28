@@ -2,9 +2,10 @@
    키즈 입장객 총 수 비교 — 작년 · 올해를 같은 잣대로 (사장님 2026-12-17)
    - 첫 화면 키즈 칸 '작년 같은 날'을 누르면 이 화면 (보고 앱 B · 그룹웨어 오늘 실시간정보 · 영업마감정보)
      예전엔 작년 칸은 총 수인데 올해 칸들은 네이버 · 현장으로 나뉘어 있어, 견주려면 더해 봐야 했음 → 총 수끼리 바로 견줌
-   - 입장객 총 수 = 네이버 + 현장 판매 + 이벤트 무료입장 (kidsTickets — 첫 화면 '총 이용자수' · 키즈입장 상세 '입장객'과 같은 수)
-     · 2026-03-31 까지 (교환권 방식): 네이버 · 현장 구매 손님 모두 카페 교환권을 받아 카페에서 씀
-       → 교환권 총 수량 = 네이버 교환권 + 현장 구매 교환권 (네이버 장수는 키즈 POS 입장 발행 − 현장 구매, 또는 넣은 네이버 표)
+   - 입장객 총 수 (metrics kidsPeople — 키즈입장 상세 '입장객' · 첫 화면 '작년 같은 날'과 같은 수, 2026-12-28 사장님)
+     · 2026-04-01 부터: 네이버 + 키즈 POS 현장 판매 + 이벤트 무료입장 (한가위 등 — POS 0원 쿠폰과 통합데스크 이벤트 수 중 큰 쪽)
+     · 2026-03-31 까지 (교환권 방식 — 2025년 · 2026년 1 ~ 3월): 카페에서 쓴 키즈 교환권 장 수
+       = 카페 POS 키즈 교환권 사용액 ÷ 그날 교환권 값 (2025-01 평일 2만원 · 그 밖 3만원). 예전엔 입장 발행(네이버 + 현장 구매) 수였음
    - 일일 = 그날 ↔ 364일 전 (같은 주 · 같은 요일)
      월간 = 이달 1일 ~ 그날 ↔ 작년 같은 달 1일 ~ 같은 날짜 (달력)
      누적 = 올해 1월 1일 ~ 그날 ↔ 364일 전 같은 기간
@@ -13,19 +14,20 @@
    - 작년 견줌은 그 기간 자료가 80% 넘게 있을 때만 (comparable — 빠진 날이 많으면 틀린 비교)
    ============================================================ */
 import { addDays, daysInMonth, lyCalendar, lyDay, monthOf, monthStart } from "./dates";
-import { comparable, kidsTickets, type Board } from "./metrics";
+import { comparable, kidsPeopleHas, type Board } from "./metrics";
 import { KIDS_SALES_FROM } from "./rules";
 
 /** 한 기간의 입장객 */
 export interface PeopleSum {
   from: string;
   to: string;
-  /** 입장객 총 수 = 네이버 + 현장 + 이벤트 무료 */
+  /** 입장객 총 수 = voucher + naver + walkIn + eventFree */
   people: number;
+  /** 2026-04 부터 날의 네이버 · 현장 판매 · 이벤트 무료 (교환권 방식 날은 voucher 에만) */
   naver: number;
   walkIn: number;
   eventFree: number;
-  /** 그중 교환권 방식(2026-03 까지) 날의 교환권 수 (네이버 + 현장 구매) */
+  /** 교환권 방식(2026-03 까지) 날의 카페에서 쓴 키즈 교환권 장 수 */
   voucher: number;
   /** 키즈 자료(키즈 POS · 네이버)가 있는 날 수 */
   days: number;
@@ -56,15 +58,14 @@ export interface KidsCompare {
   cumulative: { cur: (number | null)[]; ly: (number | null)[] };
 }
 
-/** 그날 키즈 자료(키즈 POS 또는 네이버)가 있는지 — 첫 화면 '작년 같은 날'과 같은 기준 */
+/** 그날 키즈 입장객 자료가 있는지 — 첫 화면 '작년 같은 날'과 같은 기준 (교환권 방식 날은 카페 자료도 있어야) */
 export function kidsHasDay(board: Board, d: string): boolean {
-  const r = board.report(d);
-  return !!(r?.kids || r?.naver);
+  return kidsPeopleHas(board, d);
 }
 
 /** 그날 입장객 총 수 (자료가 없으면 null) */
 export function kidsPeopleOn(board: Board, d: string): number | null {
-  return kidsHasDay(board, d) ? kidsTickets(board.day(d)) : null;
+  return kidsHasDay(board, d) ? board.day(d).kidsPeople : null;
 }
 
 /** 기간 입장객 — from > to 면 빈 기간 */
@@ -73,11 +74,13 @@ export function peopleSum(board: Board, from: string, to: string): PeopleSum {
   for (let d = from; d <= to; d = addDays(d, 1)) {
     if (!kidsHasDay(board, d)) continue;
     const m = board.day(d);
-    s.people += kidsTickets(m);
-    s.naver += m.naver;
-    s.walkIn += m.walkIn;
-    s.eventFree += m.eventFree;
-    if (d < KIDS_SALES_FROM) s.voucher += m.naver + m.walkIn;
+    s.people += m.kidsPeople;
+    if (d < KIDS_SALES_FROM) s.voucher += m.kidsVoucherUsed;
+    else {
+      s.naver += m.naver;
+      s.walkIn += m.walkIn;
+      s.eventFree += m.eventFree;
+    }
     s.days++;
   }
   return s;

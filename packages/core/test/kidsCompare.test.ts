@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { Board, dayRange, kidsBand, kidsCompare, kidsMonth, kidsTickets, lyCalendar, lyDay, peopleSum, sampleReports, weekday, type DayReport } from "../src";
+import { Board, dayRange, kidsBand, kidsCompare, kidsMonth, kidsPeopleOn, lyCalendar, lyDay, OLD_VOUCHER_PRICE, peopleSum, sampleReports, weekday, type DayReport } from "../src";
 
 /* 2026-12-17 사장님 — 키즈 입장객 총 수 비교: 첫 화면 '작년 같은 날'을 누르면 작년 · 올해를 같은 잣대(총 수)로
-   일일 · 월간 · 누적. 네이버만이 아니라 현장 판매까지, 2026-03 까지(교환권 방식)는 교환권 총 수량 (지어낸 견본 자료) */
+   일일 · 월간 · 누적. 네이버만이 아니라 현장 판매까지, 2026-03 까지(교환권 방식)는 카페에서 쓴 키즈 교환권 장 수 (2026-12-28 사장님 — 지어낸 견본 자료) */
 
 const board = new Board(sampleReports("2024-12-01", "2026-12-17"));
-const people = (from: string, to: string) => dayRange(from, to).reduce((a, d) => a + (board.report(d) ? kidsTickets(board.day(d)) : 0), 0);
+const people = (from: string, to: string) => dayRange(from, to).reduce((a, d) => a + (board.report(d) ? board.day(d).kidsPeople : 0), 0);
+/** 그날 카페에서 쓴 키즈 교환권 장 수 (견본은 늘 3만원 교환권) */
+const used = (b: Board, d: string) => (b.report(d)?.cafe?.kidsCoupon || 0) / OLD_VOUCHER_PRICE;
 
-describe("입장객 총 수 = 네이버 + 현장 판매 + 이벤트 무료입장 (네이버만이 아님)", () => {
+describe("입장객 총 수 = 2026-04 부터 네이버 + 현장 판매 + 이벤트 무료입장 (네이버만이 아님)", () => {
   it("그날 = 첫 화면 '총 이용자수' · 키즈입장 상세 '입장객'과 같은 수", () => {
     const k = kidsCompare(board, "2026-12-17");
     const m = board.day("2026-12-17");
@@ -19,29 +21,61 @@ describe("입장객 총 수 = 네이버 + 현장 판매 + 이벤트 무료입장
   });
   it("나눔 칸을 더하면 총 수", () => {
     const k = kidsCompare(board, "2026-12-17");
-    for (const s of [k.day.now, k.day.ly, k.month.now, k.month.ly, k.month.lyFull, k.year.now, k.year.ly]) expect(s.naver + s.walkIn + s.eventFree).toBe(s.people);
+    for (const s of [k.day.now, k.day.ly, k.month.now, k.month.ly, k.month.lyFull, k.year.now, k.year.ly]) expect(s.voucher + s.naver + s.walkIn + s.eventFree).toBe(s.people);
   });
 });
 
-describe("작년 = 교환권 방식(2026-03 까지)은 교환권 총 수량 — 네이버 교환권 + 현장 구매 교환권", () => {
-  it("작년 같은 날(교환권 시절)도 총 수 — 첫 화면 '작년 같은 날' 칸과 같은 수", () => {
+describe("교환권 방식(2026-03 까지 — 작년 전체 · 올해 1 ~ 3월)은 카페에서 쓴 키즈 교환권 장 수 (2026-12-28 사장님)", () => {
+  it("작년 같은 날(교환권 시절)은 카페 교환권 장 수 — 입장 발행(네이버 + 현장 구매)이 아님 · 첫 화면 '작년 같은 날' 칸과 같은 수", () => {
     const k = kidsCompare(board, "2026-12-17");
     const band = kidsBand(board, "2026-12-17", false, null);
     expect(k.day.ly.from).toBe("2025-12-18");
+    expect(k.day.ly.people).toBe(used(board, "2025-12-18"));
     expect(k.day.ly.people).toBe(band.ly.people);
     expect(k.month.lyFull.people).toBe(band.ly.monthPeople);
-    // 교환권 시절 날은 모두 교환권 (네이버 + 현장 구매)
-    expect(k.day.ly.voucher).toBe(k.day.ly.naver + k.day.ly.walkIn);
-    expect(k.year.ly.voucher).toBe(k.year.ly.naver + k.year.ly.walkIn);
+    expect(k.day.ly.voucher).toBe(k.day.ly.people);
+    // 교환권 시절 날은 네이버 · 현장 · 이벤트 칸에 넣지 않음 (나눔 칸을 더하면 총 수)
+    expect(k.year.ly.naver + k.year.ly.walkIn + k.year.ly.eventFree).toBe(0);
+    expect(k.year.ly.people).toBe(dayRange(lyDay("2026-01-01"), lyDay("2026-12-17")).reduce((a, d) => a + used(board, d), 0));
+    // 견본은 교환권을 가끔 안 쓰거나 다른 날 것을 씀 → 입장 발행과 다른 수
+    const issued = dayRange("2025-01-01", "2025-12-31").reduce((a, d) => a + (board.report(d)?.kids?.kids?.issued || 0), 0);
+    expect(peopleSum(board, "2025-01-01", "2025-12-31").people).not.toBe(issued);
   });
-  it("올해 누적은 1 ~ 3월만 교환권, 4월부터는 입장권", () => {
+  it("올해 누적은 1 ~ 3월만 교환권, 4월부터는 네이버 + 현장 + 이벤트 (카페 사은권은 세지 않음)", () => {
     const k = kidsCompare(board, "2026-12-17");
     const q1 = peopleSum(board, "2026-01-01", "2026-03-31");
-    expect(k.year.now.voucher).toBe(q1.naver + q1.walkIn);
+    expect(q1.people).toBe(q1.voucher);
+    expect(q1.voucher).toBe(dayRange("2026-01-01", "2026-03-31").reduce((a, d) => a + used(board, d), 0));
+    expect(k.year.now.voucher).toBe(q1.voucher);
     expect(k.month.now.voucher).toBe(0);
+    expect(kidsCompare(board, "2026-03-31").day.now.people).toBe(used(board, "2026-03-31"));
     const apr = kidsCompare(board, "2026-04-01");
+    const m = board.day("2026-04-01");
     expect(apr.day.now.voucher).toBe(0);
-    expect(kidsCompare(board, "2026-03-31").day.now.voucher).toBe(kidsCompare(board, "2026-03-31").day.now.naver + kidsCompare(board, "2026-03-31").day.now.walkIn);
+    expect(apr.day.now.people).toBe(m.naver + m.walkIn + m.eventFree);
+  });
+  it("2만원 교환권 날 (2025-01 평일 — 그날 입장 발행의 절반 넘게 2만원 표)은 사용액 ÷ 2만원", () => {
+    const day = "2025-01-08";
+    const rs = sampleReports("2024-12-01", "2026-12-17").map((r) => {
+      if (r.date !== day) return r;
+      const k = r.kids!.kids!;
+      return { ...r, kids: { ...r.kids!, kids: { ...k, issued20: k.issued } }, cafe: { ...r.cafe!, kidsCoupon: 37 * 20000 } };
+    });
+    const b = new Board(rs);
+    expect(kidsPeopleOn(b, day)).toBe(37);
+    expect(b.day(day).kidsVoucherUsed).toBe(37);
+    // 2만원 표가 절반 아래면 3만원
+    const rs2 = rs.map((r) => (r.date === day ? { ...r, kids: { ...r.kids!, kids: { ...r.kids!.kids!, issued20: 1 } }, cafe: { ...r.cafe!, kidsCoupon: 37 * 30000 } } : r));
+    expect(kidsPeopleOn(new Board(rs2), day)).toBe(37);
+  });
+  it("교환권 시절 카페 자료가 없는 날은 '자료 없음' (0명으로 세지 않음)", () => {
+    const day = "2025-12-18";
+    const b = new Board(sampleReports("2024-12-01", "2026-12-17").map((r) => (r.date === day ? { ...r, cafe: undefined } : r)));
+    expect(kidsPeopleOn(b, day)).toBeNull();
+    expect(peopleSum(b, day, day).days).toBe(0);
+    // 2026-04 부터는 카페 자료가 없어도 키즈 POS · 네이버로
+    const b2 = new Board(sampleReports("2026-12-01", "2026-12-17").map((r) => (r.date === "2026-12-10" ? { ...r, cafe: undefined } : r)));
+    expect(kidsPeopleOn(b2, "2026-12-10")).toBe(b2.day("2026-12-10").naver + b2.day("2026-12-10").walkIn + b2.day("2026-12-10").eventFree);
   });
 });
 
@@ -79,10 +113,10 @@ describe("그래프 — 날마다 · 달마다 · 한 해 쌓은 수", () => {
   const k = kidsCompare(board, "2026-12-17");
   it("날마다: 올해는 그날까지 · 작년은 n일의 364일 전 (같은 요일)", () => {
     expect(k.daily.days.length).toBe(31);
-    expect(k.daily.cur[16]).toBe(kidsTickets(board.day("2026-12-17")));
+    expect(k.daily.cur[16]).toBe(kidsPeopleOn(board, "2026-12-17"));
     expect(k.daily.cur.slice(17).every((v) => v == null)).toBe(true);
-    expect(k.daily.ly[0]).toBe(kidsTickets(board.day(lyDay("2026-12-01"))));
-    expect(k.daily.ly[30]).toBe(kidsTickets(board.day(lyDay("2026-12-31"))));
+    expect(k.daily.ly[0]).toBe(kidsPeopleOn(board, lyDay("2026-12-01")));
+    expect(k.daily.ly[30]).toBe(kidsPeopleOn(board, lyDay("2026-12-31")));
   });
   it("달마다: 올해는 그달 그날까지 · 작년은 같은 달 전체, 이번 달만 같은 날짜까지 (반 달 ↔ 한 달 전체로 견주지 않음)", () => {
     expect(k.monthly.cur[11]).toBe(k.month.now.people);

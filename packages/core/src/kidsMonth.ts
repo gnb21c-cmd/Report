@@ -1,13 +1,13 @@
 /* ============================================================
    키즈입장 상세 — 입장객 수 · 작년 같은 날 · 이달 누적 (사장님 2026-12-10)
-   ① 금액 상자 옆: 그날 입장객 = 네이버 + 현장 + 이벤트 무료입장 (kidsTickets — 첫 화면 '총 이용자수'와 같은 수)
+   ① 금액 상자 옆: 그날 입장객 = 네이버 + 현장 + 이벤트 무료입장 (metrics kidsPeople — 2026-03 까지 교환권 방식 날은 카페에서 쓴 키즈 교환권 장 수, 2026-12-28 사장님)
       · 작년 같은 날 = 364일 전 (같은 주 · 같은 요일 — 금액 상자 비교 날과 같음, kidsBand LY_DAYS)
    ② 이달 키즈 입장료 누적 · ③ 이달 입장객 누적 — 올해 1일 ~ 마감일 / 작년 같은 달 1일 ~ 말일을 한 그래프에
       · 작년 같은 달 = 달력 날짜 (이번 달 n일 ↔ 작년 같은 달 n일 — 보고 앱 월간 비교 lyCalendar · monthView 와 같은 규칙)
       · 작년 같은 기간 = 작년 같은 달 1일 ~ 같은 날짜, 자료가 80% 넘게 있을 때만 견줌 (comparable)
    ============================================================ */
 import { addDays, daysInMonth, lyCalendar, monthOf, monthStart } from "./dates";
-import { comparable, hasData, kidsTickets, type Board, type Metrics } from "./metrics";
+import { comparable, hasData, kidsPeopleHas, type Board, type Metrics } from "./metrics";
 import { LY_DAYS } from "./kidsBand";
 
 export interface KidsCumLine {
@@ -83,7 +83,7 @@ export function kidsMonth(board: Board, date: string): KidsMonth {
   const feeOf = (m: Metrics) => m.box.키즈입장료;
   // 입장료: 보고 앱 월 누계와 같은 기준(카페 · 키즈 · 네이버 중 하나라도) — 대관 입금만 있는 날도 금액은 더함
   const feeHas = (_: string, m: Metrics) => hasData(m) || m.has.naver > 0;
-  const peopleHas = (d: string) => kidsHas(board, d);
+  const peopleHas = (d: string) => kidsPeopleHas(board, d);
 
   const now = board.range(monthStart(date), date);
   const lyPart = board.range(lyFrom, lyTo);
@@ -110,8 +110,8 @@ export function kidsMonth(board: Board, date: string): KidsMonth {
     month,
     lyMonth,
     lyTo,
-    day: { people: kidsTickets(board.day(date)), ly: { date: lyDate, people: kidsHas(board, lyDate) ? kidsTickets(board.day(lyDate)) : null } },
+    day: { people: board.day(date).kidsPeople, ly: { date: lyDate, people: kidsPeopleHas(board, lyDate) ? board.day(lyDate).kidsPeople : null } },
     fee: line(feeOf, feeHas),
-    people: line(kidsTickets, peopleHas),
+    people: line((m) => m.kidsPeople, peopleHas),
   };
 }
