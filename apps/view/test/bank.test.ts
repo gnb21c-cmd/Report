@@ -15,7 +15,7 @@ const ok = () => ({
     { bank: "shinhan", name: "신한은행", tail: "34", unset: true, items: [["13:15", "in", 500]], in: 500, out: 0 },
   ],
 });
-const doc = (bank: unknown, date = "2026-12-31") => ({ date, bank }) as never;
+const doc = (bank: unknown, date = "2026-12-31") => ({ date, bank: bank === undefined ? undefined : { p: bank } }) as never;
 
 describe("bankOf — live 문서의 bank 칸 검사", () => {
   it("맞는 모양은 그대로 · 건수", () => {
@@ -24,12 +24,17 @@ describe("bankOf — live 문서의 bank 칸 검사", () => {
     expect(b.accounts[1].unset).toBe(true);
     expect(bankCounts(b)).toEqual({ in: 2, out: 1 });
   });
+  it("계좌번호가 없는 문자 (끝자리 빈칸)도 받음", () => {
+    const x = ok();
+    x.accounts[1].tail = "";
+    expect(bankOf(doc(x), "2026-12-31")!.accounts[1].tail).toBe("");
+  });
   it("칸이 없거나 날짜가 다르면 null", () => {
     expect(bankOf(doc(undefined), "2026-12-31")).toBeNull();
     expect(bankOf(doc(ok()), "2026-12-30")).toBeNull();
     expect(bankOf(null, "2026-12-31")).toBeNull();
   });
-  it("모양이 틀리면 통째로 null (전화번호 같은 이름 · 금액 음수 · 시각 · 계좌 끝자리 · 너무 많음)", () => {
+  it("모양이 틀리면 통째로 null (목록에 없는 은행 이름 · 금액 음수 · 시각 · 계좌 끝자리 · 너무 많음 · 합계 다름)", () => {
     const bad = (f: (x: ReturnType<typeof ok>) => void) => {
       const x = ok();
       f(x);
@@ -42,6 +47,7 @@ describe("bankOf — live 문서의 bank 칸 검사", () => {
     expect(bad((x) => (x.accounts[0].tail = "123456"))).toBeNull();
     expect(bad((x) => (x.accounts = Array.from({ length: 7 }, () => x.accounts[0])))).toBeNull();
     expect(bad((x) => (x.in = 1.5))).toBeNull();
+    expect(bad((x) => (x.accounts[0].in = 999))).toBeNull();
   });
   it("시각은 한국 시각 · 날이 다르면 날짜도", () => {
     expect(kstHm("2026-12-31T05:02:00.000Z", "2026-12-31")).toBe("14:02");

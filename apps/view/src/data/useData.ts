@@ -86,7 +86,7 @@ function demoLive(today: string): LiveDoc {
   const at = new Date().toISOString();
   const fix = (p?: StorePart) => (p ? { p: { ...p, teams: sum(p.teamSizes) }, by: "체험판", at } : undefined);
   const naver = r?.naver ? { p: { v: 1 as const, date: today, tickets: r.naver.tickets, newVisitors: r.naver.tickets.map(() => 0), noNew: true }, by: "체험판", at } : undefined;
-  return { date: today, at, cafe: fix(r?.cafe), kids: fix(r?.kids), naver, bank: demoBank(today) } as LiveDoc;
+  return { date: today, at, cafe: fix(r?.cafe), kids: fix(r?.kids), naver, bank: { p: demoBank(today), at, by: "체험판" } };
 }
 
 /** 체험판: 일마감 전 계좌입출금 — 지어낸 시각 · 금액 (날마다 같게, 오늘은 지금 시각까지만) */
@@ -295,7 +295,7 @@ export function useData() {
   /** 고른 날의 live 문서 한 번 읽기 — 일마감 전 계좌입출금 상세에서 오늘 · 어제가 아닌 날을 볼 때 (2026-12-31, 폰에 쌓지 않음) */
   const liveOn = useCallback(
     async (date: string): Promise<LiveDoc | null> => {
-      if (__DEMO__) return date <= todayKst() ? ({ date, at: new Date().toISOString(), bank: demoBank(date) } as LiveDoc) : null;
+      if (__DEMO__) return date <= todayKst() ? { date, at: new Date().toISOString(), bank: { p: demoBank(date) } } : null;
       const src = picked.source;
       return src ? src.live(date) : null;
     },

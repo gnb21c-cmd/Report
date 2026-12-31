@@ -35,7 +35,7 @@ export function BankDetail({
     };
   }, [date, cached, got, liveOn]);
   const one = cached ? { doc: live[date] } : got[date];
-  const raw = one?.doc as (LiveDoc & { bank?: unknown }) | null | undefined;
+  const raw = one?.doc;
   const bank = one ? bankOf(raw, date) : null;
   return (
     <>
@@ -108,7 +108,7 @@ function Account({ a }: { a: LiveBankAccount }) {
   return (
     <section className="card bank-acc">
       <h2>
-        {a.name} <small className="muted">끝 {a.tail}</small>
+        {a.name} {a.tail ? <small className="muted">끝 {a.tail}</small> : null}
         {a.unset && <small className="bank-unset">자금요약 줄 아직 안 정함</small>}
       </h2>
       {a.items.length === 0 ? (
