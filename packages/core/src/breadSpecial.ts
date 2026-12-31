@@ -16,7 +16,7 @@
 import { breadSold, isDiscontinued } from "./breadNames";
 import { demandOn } from "./breadBinary";
 import { addDays, dayRange, weekday } from "./dates";
-import type { Board } from "./metrics";
+import { kidsPeopleHas, type Board } from "./metrics";
 import { holidayName, NOT_BREAD } from "./rules";
 
 /** 이 규칙을 쓰는 첫 날 (12-24 이브부터 — 사장님 2026-12-21 '24일부터 다시 조정해 발표') */
@@ -193,14 +193,115 @@ export function vacationAdj(board: Board, date: string, asOf: string): VacationA
   const [lo, hi] = VACATION_ADJ_RANGE;
   return { k: Math.min(hi, Math.max(lo, ty.lift / ly.lift)), ty: ty.lift, ly: ly.lift, tyDays: ty.days };
 }
-/** 계획에 쓰는 배수 = 작년 배수 × 방학 보정 (특별 기간 평일만) — 작년 자료가 없으면 null */
+/* ---------- 키즈 입장객으로 방학 따라가기 (2026-12-31 사장님 '1번으로 해') ----------
+   "연말에 사람이 많이 몰리는 이유 … 그 기간이 방학 기간이야. 초등학생, 유치원, 어린이집" · "1월 10일 전후로 다시 빵량이 줄어 …
+   유치원, 어린이집의 방학이 끝나면 키즈의 수요도 확 줄어 — 평일에는 30 ~ 60 수준, 지금은 평일도 100이 넘어" — 방학이 끝나는 때는 해마다 달라
+   작년 날짜만 따르면 어긋남. 그래서 계획을 셀 때마다(목요일 주간안 · 날마다 3일 뒤 최종안) 올해 최근 방학 평일(이 철 · asOf 까지 · 가까운 것부터
+   KIDS_GAUGE_DAYS 번)의 키즈 입장객이 평소(그 요일 특별 기간 앞 견줄 날 평균)보다 늘어난 수(넘침)를 작년 같은 때(specialLastYear)의 넘침과 견줌:
+     - 작년 같은 때도 방학 중(넘침 하루 평균 KIDS_GAUGE_MIN 명 이상): g = 올해 넘침 ÷ 작년 넘침 (KIDS_GAUGE_RANGE 안)
+         특별 기간 평일 배수 = 1 + (작년 배수 − 1) × g   — 늘어난 몫(방학 손님)만 올해 세기만큼, 평소 손님 몫은 그대로
+     - 작년엔 그때 이미 방학이 끝났는데(넘침 < KIDS_GAUGE_MIN) 올해는 아직 넘침 → 올해 방학이 이어지는 중:
+         배수 = max(작년 배수, 1 + 작년 철 키즈 1명당 빵 배수 × 올해 넘침)   (1명당 = 작년 철 방학 평일 (빵 배수 − 1) ÷ 키즈 넘침 의 가운데 값)
+     - 둘 다 넘침이 없으면 작년 배수 그대로 (g = 1)
+   - 올해 이 철 방학 평일 자료가 아직 없으면(12-24 주간안 등) 예전 방학 보정(성탄 전 한 주 음료 잔 수 — vacationAdj) 그대로
+   - 주말 · 이브 · 성탄 · 공휴일은 키즈 보정 없음(작년 배수) — 방학과 상관이 적음
+   - 방학이 끝나는 첫날은 그 뒤 계획부터 따라감(3일 뒤 최종안은 어제까지 마감 자료로 셈) */
+export const KIDS_GAUGE_DAYS = 2;
+export const KIDS_GAUGE_RANGE: Readonly<[number, number]> = [0.3, 2.5];
+/** 넘침이 이만큼(명, 하루 평균) 넘으면 방학 중으로 봄 */
+export const KIDS_GAUGE_MIN = 20;
+/** 그날 키즈 입장객 수 (없으면 null) */
+export type KidsOf = (d: string) => number | null;
+/** 보고에 저장된 키즈 입장객 (metrics kidsPeople — 교환권 시절은 카페에서 쓴 교환권 장 수) */
+export const kidsOn =
+  (board: Board): KidsOf =>
+  (d) =>
+    kidsPeopleHas(board, d) ? board.day(d).kidsPeople : null;
+export interface KidsGauge {
+  /** g = 작년도 방학 중이라 넘침끼리 견줌 · persist = 작년엔 끝났는데 올해는 이어짐 · flat = 둘 다 넘침 없음 */
+  mode: "g" | "persist" | "flat";
+  g: number;
+  /** 올해 쓴 날 · 작년 같은 때 */
+  days: string[];
+  lyDays: string[];
+  /** 하루 평균 넘침 (명) */
+  ty: number;
+  ly: number;
+  /** persist 일 때 작년 철 키즈 1명당 빵 배수 */
+  slope?: number;
+}
+/** 그날 키즈 넘침 = 그날 키즈 − 견줄 날(같은 요일 · 특별 기간 앞) 평균 — 자료가 없으면 null */
+export function kidsExcess(board: Board, d: string, kidsOf: KidsOf = kidsOn(board)): number | null {
+  const k = kidsOf(d);
+  if (k == null) return null;
+  const xs = specialBaseDays(board, d, addDays(d, -1))
+    .map(kidsOf)
+    .filter((v): v is number => v != null);
+  return xs.length ? k - xs.reduce((a, b) => a + b, 0) / xs.length : null;
+}
+/** 지난 철(작년 12-24 ~ 1-17) 방학 평일의 키즈 1명당 빵 배수 — 가운데 값 (없으면 null) */
+export function kidsSlope(board: Board, date: string, kidsOf: KidsOf = kidsOn(board)): number | null {
+  const start = seasonStart(date);
+  const lyStart = `${Number(start.slice(0, 4)) - 1}-${SPECIAL_SPAN.from}`;
+  const xs: number[] = [];
+  for (let d = lyStart; inSpecialSpan(d); d = addDays(d, 1)) {
+    if (restLike(d) || ["12-24", "12-25"].includes(mmdd(d))) continue;
+    const e = kidsExcess(board, d, kidsOf);
+    const base = specialBaseDays(board, d, addDays(d, -1));
+    const avg = base.length ? base.reduce((a, x) => a + breadTotal(board, x), 0) / base.length : 0;
+    const sold = breadTotal(board, d);
+    if (e == null || e < KIDS_GAUGE_MIN || !(avg > 0) || !(sold > 0)) continue;
+    xs.push((sold / avg - 1) / e);
+  }
+  if (!xs.length) return null;
+  xs.sort((a, b) => a - b);
+  const m = Math.floor(xs.length / 2);
+  return xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2;
+}
+/** 키즈로 방학 따라가기 — 받는 날(특별 기간 평일)이 아니거나 올해 이 철 방학 평일 자료가 아직 없으면 null */
+export function kidsGauge(board: Board, date: string, asOf: string, kidsOf: KidsOf = kidsOn(board)): KidsGauge | null {
+  if (!vacationDay(date)) return null;
+  const start = seasonStart(date);
+  const days: string[] = [];
+  const lyDays: string[] = [];
+  let ty = 0;
+  let ly = 0;
+  for (let d = asOf; d >= start && days.length < KIDS_GAUGE_DAYS; d = addDays(d, -1)) {
+    if (!vacationDay(d) || !board.report(d)?.cafe) continue;
+    const l = specialLastYear(d);
+    const te = kidsExcess(board, d, kidsOf);
+    const le = l ? kidsExcess(board, l, kidsOf) : null;
+    if (te == null || le == null || !l) continue;
+    days.push(d);
+    lyDays.push(l);
+    ty += te;
+    ly += le;
+  }
+  if (!days.length) return null;
+  const n = days.length;
+  const [lo, hi] = KIDS_GAUGE_RANGE;
+  const base = { days, lyDays, ty: ty / n, ly: ly / n };
+  if (ly / n >= KIDS_GAUGE_MIN) return { mode: "g", g: Math.min(hi, Math.max(lo, ty / ly)), ...base };
+  if (ty / n >= KIDS_GAUGE_MIN) {
+    const slope = kidsSlope(board, date, kidsOf);
+    if (slope != null && slope > 0) return { mode: "persist", g: 1, slope, ...base };
+  }
+  return { mode: "flat", g: 1, ...base };
+}
+/** 계획에 쓰는 배수 — 특별 기간 평일은 키즈로 방학 따라가기(kidsGauge), 올해 자료가 아직 없으면 예전 방학 보정(vacationAdj) · 작년 자료가 없으면 null */
 export function specialPlanFactor(
   board: Board,
   date: string,
   asOf: string,
-): (SpecialFactor & { raw: number; adj?: VacationAdj }) | null {
+  kidsOf?: KidsOf,
+): (SpecialFactor & { raw: number; adj?: VacationAdj; kids?: KidsGauge }) | null {
   const f = specialFactor(board, date);
   if (!f) return null;
+  const kids = kidsGauge(board, date, asOf, kidsOf);
+  if (kids) {
+    const factor = kids.mode === "persist" ? Math.max(f.factor, 1 + kids.slope! * kids.ty) : 1 + (f.factor - 1) * kids.g;
+    return { ...f, raw: f.factor, factor, kids };
+  }
   const adj = vacationAdj(board, date, asOf);
   return { ...f, raw: f.factor, factor: f.factor * (adj?.k ?? 1), ...(adj ? { adj } : {}) };
 }

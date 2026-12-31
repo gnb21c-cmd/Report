@@ -663,10 +663,17 @@ function Confirm({ api, date, kind, who, weekDays, inner }: { api: Api; date: st
             {step.special && (
               <b className="rain-up">
                 {" "}
-                · 특별한 날 — 작년 {Number(step.special.ly.slice(5, 7))}/{Number(step.special.ly.slice(8, 10))} 판매 {step.special.lySold}개 ÷ 작년 견줄 날 평균 {step.special.lyBaseAvg}개 = {step.special.factor.toFixed(2)}배 × 올해 견줄 날(
-                {step.special.base.map((d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`).join(" · ")}) 수요
-                {step.special.adj
-                  ? ` · 방학 보정 × ${step.special.adj.k.toFixed(2)} (성탄 전 한 주 평일 손님 올해 ${step.special.adj.ty.toFixed(2)}배 · 작년 ${step.special.adj.ly.toFixed(2)}배)`
+                · 특별한 날 — 작년 {Number(step.special.ly.slice(5, 7))}/{Number(step.special.ly.slice(8, 10))} 판매 {step.special.lySold}개 ÷ 작년 견줄 날 평균 {step.special.lyBaseAvg}개 = {(step.special.raw ?? step.special.factor).toFixed(2)}배
+                {step.special.kids
+                  ? step.special.kids.mode === "persist"
+                    ? ` · 방학이 작년보다 길게 이어짐 (평일 키즈 평소보다 올해 +${Math.round(step.special.kids.ty)}명 · 작년 같은 때 +${Math.round(step.special.kids.ly)}명) → ${step.special.factor.toFixed(2)}배`
+                    : ` · 방학 따라가기 (평일 키즈 평소보다 올해 +${Math.round(step.special.kids.ty)}명 · 작년 같은 때 +${Math.round(step.special.kids.ly)}명 → 늘어난 몫 × ${step.special.kids.g.toFixed(2)}) = ${step.special.factor.toFixed(2)}배`
+                  : step.special.adj
+                    ? ` · 방학 보정 × ${step.special.adj.k.toFixed(2)} (성탄 전 한 주 평일 손님 올해 ${step.special.adj.ty.toFixed(2)}배 · 작년 ${step.special.adj.ly.toFixed(2)}배) = ${step.special.factor.toFixed(2)}배`
+                    : ""}{" "}
+                × 올해 견줄 날({step.special.base.map((d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`).join(" · ")}) 수요
+                {step.special.final?.applied
+                  ? ` · 최종안 때 키즈 다시 봄 (올해 +${Math.round(step.special.final.ty)}명 · 작년 +${Math.round(step.special.final.ly)}명) → 수량 × ${step.special.final.scale.toFixed(2)}`
                   : ""}
                 {step.special.at ? ` · ${Number(step.special.at.slice(5, 7))}/${Number(step.special.at.slice(8, 10))} 다시 발표` : ""}
               </b>

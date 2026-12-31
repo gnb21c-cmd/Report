@@ -16,7 +16,7 @@ import { breadKey, breadLabel, breadNameOn, breadNewName, breadSold, isDiscontin
 import { addDays, dayRange, weekday, WEEKDAY_KO } from "./dates";
 import { BINARY_FROM, demandOn, halfway, tempUpOf, type HitReport, type MidTemp } from "./breadBinary";
 import { NEW_BREAD_MANUAL_DAYS, TREND_FROM, trendDay, trendPastDays, trendTrust, type Trust } from "./breadTrend";
-import { isSpecialDay, specialBase, specialPlanFactor, type SpecialFactor, type VacationAdj } from "./breadSpecial";
+import { isSpecialDay, specialBase, specialPlanFactor, vacationDay, type KidsGauge, type SpecialFactor, type VacationAdj } from "./breadSpecial";
 import { bandRange, breadPlan, dayKind, forecastVisitors, weeklyOutlook, withinBand, type DayKind, type Learned } from "./forecast";
 import type { Board } from "./metrics";
 import { NOT_BREAD } from "./rules";
@@ -175,7 +175,9 @@ export interface PlanStep {
 
 /** 빵 계산 규칙 판 — **빵 규칙(bakery · breadTrend · breadBinary · breadSpecial · breadNames …)을 바꿀 때마다 새 날짜로 올림**.
     주간안 · 최종안 · 특별한 날 계획에 rules 로 찍혀, 서버(그룹웨어 @av/report)가 같은 판인지 견줌 — 다르면 서버는 대신 세지 않고 알림 (그룹웨어 docs/SERVER_FIRST.md 단계 4) */
-export const BREAD_RULES_VER = "2026-12-24";
+export const BREAD_RULES_VER = "2026-12-31";
+/** 3일 뒤 최종안에서 키즈 흐름으로 다시 센 배수가 주간안 배수와 이만큼 넘게 다르면 빵 수량을 그 비율로 (2026-12-31 — 작은 흔들림으로 매니저 수량을 건드리지 않게) */
+export const FINAL_KIDS_MIN_CHANGE = 0.05;
 const stamp = (st: PlanStep): PlanStep => (st.rules === BREAD_RULES_VER ? st : { ...st, rules: BREAD_RULES_VER });
 
 export interface SpecialNote extends SpecialFactor {
@@ -184,6 +186,10 @@ export interface SpecialNote extends SpecialFactor {
   /** 방학 보정 전 작년 배수 · 방학 보정 (특별 기간 평일만 — breadSpecial.ts vacationAdj, 2026-12-21) — factor = raw × adj.k */
   raw?: number;
   adj?: VacationAdj;
+  /** 키즈로 방학 따라가기 (특별 기간 평일 — breadSpecial.ts kidsGauge, 2026-12-31) — factor = 1 + (raw − 1) × kids.g (persist 면 max(raw, 1 + slope × ty)) */
+  kids?: KidsGauge;
+  /** 3일 뒤 최종안 때 다시 본 키즈 흐름 — 주간안 배수와 FINAL_KIDS_MIN_CHANGE 넘게 다르면 빵마다 scale 배 (2026-12-31) */
+  final?: KidsGauge & { factor: number; scale: number; applied: boolean };
   at?: string;
   prevTotal?: number;
 }
@@ -885,14 +891,28 @@ function holdFinal(board: Board, weather: WeatherMap, learned: Learned, today: s
   if (sp) {
     const at = week.special ? week.special.at : undefined;
     const fresh = (l: OrderLine | undefined) => !!l && !!week.special && (!at || (l.at || "") >= at);
+    // 키즈로 방학 따라가기 (2026-12-31 사장님 '1번') — 주간안 뒤 올해 방학 흐름(키즈 넘침)이 바뀌었으면 배수 비율만큼 빵마다 (매니저 잠정 확정 수량도 같은 비율 · 매니저 기입 새 빵은 그대로)
+    let scale = 1;
+    let final: SpecialNote["final"];
+    if (week.special && vacationDay(date)) {
+      const nf = specialPlanFactor(board, date, asOf);
+      if (nf?.kids && week.special.factor > 0) {
+        const r = nf.factor / week.special.factor;
+        const applied = Math.abs(r - 1) >= FINAL_KIDS_MIN_CHANGE;
+        if (applied) scale = r;
+        final = { ...nf.kids, factor: nf.factor, scale: r, applied };
+      }
+    }
     const items: PlanItem[] = sp.items
       .map((it) => {
         const l = prov[it.name];
-        const qty = l ? (fresh(l) ? l.qty : Math.max(l.qty, it.qty)) : it.qty;
+        const held = l ? (fresh(l) ? l.qty : Math.max(l.qty, it.qty)) : it.qty;
+        const qty = scale !== 1 && held > 0 ? snapUnit(it.name, Math.ceil(held * scale - 1e-9), undefined, undefined, date) : held;
         return { name: it.name, qty, ...(it.base != null ? { base: it.base } : {}), ...(it.manual && !l ? { manual: true } : {}) };
       })
       .filter((i) => i.qty > 0 || i.manual);
-    return { madeOn: today, asOf, kind: v.kind, visitors: v.value, weather: v.weather.cls, items, total: items.reduce((a, b) => a + b.qty, 0), special: sp.special };
+    const special = sp.special && final ? { ...sp.special, final } : sp.special;
+    return { madeOn: today, asOf, kind: v.kind, visitors: v.value, weather: v.weather.cls, items, total: items.reduce((a, b) => a + b.qty, 0), special };
   }
   const items: PlanItem[] = week.items
     .map((it) => ({ name: it.name, qty: prov[it.name]?.qty ?? it.qty, ...(it.base != null ? { base: it.base } : {}), ...(it.manual ? { manual: true } : {}) }))
