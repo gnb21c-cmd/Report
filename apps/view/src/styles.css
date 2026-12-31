@@ -988,6 +988,66 @@ button.stat {
   gap: 6px;
   color: var(--text-secondary);
 }
+/* 섹터 시장 흐름 (2026-12-31) — 판단 꼬리표 · 흔들림 띠 · 평균 점선 */
+.trend-kind-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  margin: 4px 0 2px;
+}
+.trend-kind {
+  display: inline-block;
+  font-size: 14.5px;
+  font-weight: 700;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--muted);
+}
+.trend-kind.up {
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good);
+}
+.trend-kind.down {
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
+}
+.trend-kind.flat {
+  color: var(--accent);
+}
+.trend-pct {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.trend-how {
+  margin-top: 10px;
+}
+.trend-when {
+  min-width: 64px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.trend-turn {
+  margin: 8px 0 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--track);
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.trend-band {
+  fill: var(--accent);
+  opacity: 0.12;
+}
+.trend-mean {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
 .edit {
   margin-top: 14px;
   padding-top: 12px;

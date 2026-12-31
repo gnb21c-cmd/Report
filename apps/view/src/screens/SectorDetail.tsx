@@ -64,6 +64,7 @@ import { HeroBox } from "../ui/WeatherPanel";
 import { hourMin, useLive } from "../ui/Live";
 import { BOX_LABEL, Delta } from "./Home";
 import { DetailHeader, md, Seg, type Nav } from "./parts";
+import { SectorTrendCards } from "./SectorTrend";
 
 const xs = HOURS.map(String);
 const xTick = (i: number) => (i % 2 === 0 ? hourLabel(HOURS[i]) : null);
@@ -183,6 +184,9 @@ function SalesDetail(props: { board: Board; box: BoxKey; weather: WeatherMap } &
             </section>
           </>
         )}
+
+        {/* 시장 흐름 — 작년 같은 주 · 달 · 기간과 견준 성장 · 하락 · 유지 (2026-12-31 사장님) */}
+        <SectorTrendCards board={board} box={box} date={date} name={kids ? "키즈 입장객" : name} live={notClosed} />
 
         {box === "베이커리" && <PlanCompareCard board={board} date={date} doc={bread} />}
         {box === "베이커리" && <HitDayCard board={board} date={date} doc={bread} />}
@@ -486,6 +490,7 @@ function kidsFormula(m: Metrics, date: string): string {
 type EtcKey = ExtraKind | "late" | "small";
 function EtcDetail(props: { board: Board; box: BoxKey; weather: WeatherMap } & Nav) {
   const { board, date } = props;
+  const live = !!useLive();
   const m = board.day(date);
   const y = board.range(`${date.slice(0, 4)}-01-01`, date);
   const pw = board.day(addWeek(date, -1));
@@ -518,6 +523,7 @@ function EtcDetail(props: { board: Board; box: BoxKey; weather: WeatherMap } & N
         <p className="note center-note">
           {per} 기타 매출 합계 {won(y.box.기타)} · 자판기 = 카드 단말기 승인(나이스 · KIS) + 키즈 POS 음료 · 자판기 상품 · 네컷사진 · 주차료 = 카드 단말기 승인 · 퇴장지연페널티 = 키즈 POS 퇴장 지연 결제 · 매장 소액 기타 = 카페 POS 기타 상품 · 박스를 누르면 목록
         </p>
+        <SectorTrendCards board={board} box="기타" date={date} name="기타" live={live} />
       </main>
       {sheet && open && <EtcSheet k={sheet} label={open.label} total={open.day} date={date} lists={lists} onClose={() => setSheet(null)} />}
     </>
