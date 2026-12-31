@@ -241,7 +241,7 @@ export async function bakeryDay(date: string): Promise<{ plan: PlanDoc | null; o
   return { plan: asPlan(plan), order: asOrder(order) };
 }
 
-/** 오늘 마감 전 영업정보 — live/{날짜} 한 문서 (없으면 null). 칸 cafe · kids · naver = 조각 JSON {p, by, at} */
+/** 오늘 마감 전 영업정보 — live/{날짜} 한 문서 (없으면 null). 칸 cafe · kids · naver · bank(일마감 전 계좌입출금, 2026-12-31) = 조각 JSON {p, by, at} */
 export async function liveDoc(cfg: FirebaseConfig, board: string, date: string): Promise<LiveDoc | null> {
   // 문서가 없으면(아직 수집 전) null · 인터넷 오류는 throw (갖고 있던 것을 그대로 쓰게)
   const res = await cloud(`${base(cfg, board)}/live/${date}?key=${cfg.apiKey}`, { cache: "no-store" });
@@ -249,7 +249,7 @@ export async function liveDoc(cfg: FirebaseConfig, board: string, date: string):
   if (!res.ok) throw new Error(`마감 전 영업정보 받기 오류 ${res.status}`);
   const f = fieldsOf(await res.json());
   const doc: LiveDoc = { date, at: f.at || undefined };
-  for (const k of ["cafe", "kids", "naver"] as const) {
+  for (const k of ["cafe", "kids", "naver", "bank"] as const) {
     if (!f[k]) continue;
     try {
       const x = JSON.parse(f[k]);

@@ -2,6 +2,9 @@
    대시보드 — 달력에서 고른 마감일의 숫자
    ① 왼쪽 상자: 날씨 네 칸 + 날짜 · 마감일 매출 · 지난주 같은 요일 비교 (→ 하루 상세)
    ② 오른쪽: 바리스타 · 베이커리 · 키친 · 키즈입장 · 기타 — 왼쪽 상자 높이를 다섯으로 나눈 긴 상자, 금액은 원 단위 (→ 섹터 상세)
+   ②-1 은행 칸 (2026-12-31 사장님 "b는 기타로 묶는 현재 그대로하되, 은행은 각각으로 두개 박스, 각각 두줄로") — ① · ② 바로 아래 한 줄에
+      [농협은행] [신한은행] 나란히(그룹웨어 첫 화면과 같은 기준): 칸마다 두 줄 = 윗줄 입금 +금액 · 아랫줄 출금 −금액(0 이면 '0원'),
+      그룹웨어가 은행 문자로 읽은 그날 입출금 (→ 그 은행 입금 내역 · 출금 내역 screens/BankDetail.tsx). 다른 은행 문자가 오면 칸이 더 생김
       위치는 마감 전 · 후 모든 날 같게. 글자는 칸에 맞춰(줄 바꿈 · 잘림 없이) 가능한 크게
    ③ 당월 매출 합계 · 전년 동기간 매출 합계 / OO년 총 매출 합계 (→ 누계 상세, 해는 마감일 따라)
    ④ 키즈 칸 (2026-12-01 사장님 — 그룹웨어와 같게): 띠 '아스타나키즈 (예정) 총 이용자수' + 네이버 판매 · 신규예약 · 현장 판매 · 작년 같은 날 (→ 각 상세)
@@ -17,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { WeatherPanel } from "../ui/WeatherPanel";
 import { studyMemo, studyRead } from "../data/firebase";
 import { LiveWarn, useLive } from "../ui/Live";
+import { banksOf, minus, plus, type BankView } from "../data/bank";
 import { useFit } from "../ui/fit";
 import { addDays, BOXES, changePct, comparable, count, hasData, holidayName, kidsTickets, money, revisitOkLine, type DeskRevisitOk, todayKst, pct, SETTLE_LABEL, shortLabel, STORE_LABEL, surveyList, surveyRanked, won, type BoxKey, type CashSummary, type Dashboard, type DayKinds, type DayWeather, type KidsBand, type Metrics, type RevisitStudy, type SettleKind, type SurveyDoc } from "@report/core";
 
@@ -34,7 +38,8 @@ export type View =
   | { name: "settings" }
   | { name: "kidsLive" }
   | { name: "kidsPeople" }
-  | { name: "revisitStudy" };
+  | { name: "revisitStudy" }
+  | { name: "bank"; bank: string };
 export type Open = (v: View) => void;
 
 export function Delta({ now, before, label, money = true, missing }: { now: number | null; before: number | null; label: string; money?: boolean; missing?: string }) {
@@ -72,7 +77,7 @@ export const BOX_LABEL: Record<BoxKey, string> = { 바리스타: "바리스타",
 
 export type Settle = { total: number; by: Record<SettleKind, number>; days: number };
 
-export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisitOk, band }: { d: Dashboard; open: Open; weather?: DayWeather; cash?: CashSummary; cashFrom?: string | null; settle?: Settle; revisitOk?: DeskRevisitOk | null; surveys?: SurveyDoc | null; band?: KidsBand }) {
+export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisitOk, band, bank }: { d: Dashboard; open: Open; weather?: DayWeather; cash?: CashSummary; cashFrom?: string | null; settle?: Settle; revisitOk?: DeskRevisitOk | null; surveys?: SurveyDoc | null; band?: KidsBand; bank?: BankView }) {
   const day = d.day;
   const nothing = day.has.cafe + day.has.kids === 0;
   const hol = holidayName(d.date);
@@ -113,6 +118,7 @@ export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisi
         <DayBox d={d} weather={weather} hol={hol} nothing={nothing} onClick={() => open({ name: "day" })} />
         <SectorBars d={d} open={open} />
       </div>
+      {bank && <BankBoxes v={bank} open={open} />}
 
       {/* 키즈 칸 (섹터 바로 아래) — 그룹웨어 '오늘 실시간정보' 아스타나키즈 칸과 같게 (2026-12-01 사장님: 이벤트 무료입장은 이제 없음 · kidsBand.ts)
           띠 '… 아스타나키즈 (예정) 총 이용자수' + 네이버 판매(완료 · 입장전) · 네이버 신규예약 · 현장 판매 · 작년 같은 날 */}
@@ -315,6 +321,41 @@ function SectorBars({ d, open }: { d: Dashboard; open: Open }) {
           <span className="bar-amt">
             {won(day.box[b])}
             <span className="bar-pct"> ({day.total > 0 ? Math.round((day.box[b] / day.total) * 100) : 0}%)</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 은행 칸 (2026-12-31 사장님) — [농협은행] [신한은행] 나란히, 칸마다 두 줄: 입금 +금액 · 출금 −금액 (그룹웨어 BankLive.tsx BankBoxes 와 같은 기준)
+    자료를 아직 못 받았으면 '…'(받는 중) · '—'(그날 은행 문자 자료 없음 · 모양이 틀려 뺌), 받았는데 거래가 없으면 '0원'.
+    bank 를 넘기지 않는 화면(그룹웨어 영업마감정보 — 은행 칸은 그룹웨어 오늘 실시간정보에 따로 있음)은 칸째 없음 */
+function BankBoxes({ v, open }: { v: BankView; open: Open }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const banks = banksOf(v.state === "ok" ? v.bank : null);
+  const ok = v.state === "ok";
+  const blank = v.state === "loading" ? "…" : "—";
+  useFit(ref, [v.state, ...banks.map((b) => `${b.bank}:${b.in}:${b.out}`)]);
+  return (
+    <div className="bank-row" role="list" ref={ref} aria-label="일마감 전 계좌입출금">
+      {banks.map((b) => (
+        <button
+          key={b.bank}
+          data-fit
+          role="listitem"
+          className="bar tap bank-box"
+          onClick={() => open({ name: "bank", bank: b.bank })}
+          aria-label={ok ? `${b.name} 입금 ${plus(b.in)} · 출금 ${minus(b.out)}` : `${b.name} 입출금 ${v.state === "loading" ? "받는 중" : "자료 없음"}`}
+        >
+          <span className="bar-label">{b.name}</span>
+          <span className="bank-lines">
+            <span className={ok && b.in ? "bk-in" : "bk-zero"}>
+              <small>입금</small> {ok ? plus(b.in) : blank}
+            </span>
+            <span className={ok && b.out ? "bk-out" : "bk-zero"}>
+              <small>출금</small> {ok ? minus(b.out) : blank}
+            </span>
           </span>
         </button>
       ))}
