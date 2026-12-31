@@ -219,6 +219,21 @@ export function useData() {
     }
   }, [picked, syncLive]);
 
+  /** 바뀐 마감 보고만 (밤 22:00 ~ 24:00, 켜 둔 화면 — 날씨 · 설정 · 통합데스크는 읽지 않음) */
+  const syncReports = useCallback(async () => {
+    const src = picked.source;
+    if (!src || local.get<string>(DATA_SHAPE) !== SHAPE) return;
+    try {
+      const got = await src.reports(local.get<string>(CURSOR));
+      if (!got.reports.length) return;
+      await saveCached(got.reports);
+      if (got.last) local.set(CURSOR, got.last);
+      set((p) => ({ ...p, reports: byDate([...p.reports, ...got.reports]) }));
+    } catch {
+      /* 다음 차례에 다시 */
+    }
+  }, [picked]);
+
   /** 저장된 자료를 지우고 처음부터 다시 받음 */
   const reload = useCallback(async () => {
     local.set(CURSOR, null);
@@ -242,7 +257,12 @@ export function useData() {
     };
     document.addEventListener("visibilitychange", onVis);
     // 열려 있는 동안 5분마다 마감 전 영업정보만 (문서 두 개 — 15분마다 매시 0 · 15 · 30 · 45분에 새로 옴)
-    const t = setInterval(() => document.visibilityState === "visible" && void syncLive(), 5 * 60_000);
+    //   밤 22:00 ~ 24:00 은 바뀐 마감 보고까지 (2026-12-31 — 그날 마감이 들어오면 켜 둔 화면도 '마감 정보'로 넘어가게, 바뀐 것만 받음)
+    const t = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void syncLive();
+      if (new Date(Date.now() + 9 * 3600e3).getUTCHours() >= 22) void syncReports();
+    }, 5 * 60_000);
     return () => {
       document.removeEventListener("visibilitychange", onVis);
       clearInterval(t);
