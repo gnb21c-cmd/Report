@@ -22,6 +22,7 @@ export * from "./breadNames";
 export * from "./breadTrend";
 export * from "./breadBinary";
 export * from "./breadSpecial";
+export * from "./lySame";
 export * from "./bakery";
 export * from "./planCompare";
 export * from "./live";

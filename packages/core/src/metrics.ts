@@ -24,6 +24,7 @@ import { etcMove, holidayName, isShortTime, kidsPrice, kidsSales, NOT_BREAD, OLD
 import { count, won } from "./format";
 import { NAVER_SLOTS, sum, type DayReport, type ProductTuple, type StorePart } from "./part";
 import { naverTicketsOf } from "./naverAuto";
+import { lySame, type LySame } from "./lySame";
 import type { KidsKind, Sector } from "./classify";
 import type { StoreId } from "./types";
 
@@ -460,7 +461,9 @@ export interface Dashboard {
   lyMonth: Metrics;
   /** 작년 같은 기간 (작년 1월 1일 ~ 작년 같은 날) */
   lyYear: Metrics;
+  /** 하루 비교의 작년 같은 날 (lySame — 날짜가 정해진 날 · 음력 휴일은 날짜 · 이름으로, 그 밖은 364일 전, 2026-12-31) */
   lyDate: string;
+  lySame: LySame;
   price: { price: number; kind: "평일" | "휴일"; charged: boolean };
   /** 누계 · 작년 같은 기간의 끝날 (보통 date, 오늘 마감 전 영업정보인 날은 어제) */
   cumTo: string;
@@ -489,8 +492,8 @@ export function dayKinds(board: Board, from: string, to: string): DayKinds {
 }
 
 export function dashboard(board: Board, date: string, opts: { cumTo?: string } = {}): Dashboard {
-  // 작년 비교는 364일 전 (같은 주 · 같은 요일)
-  const ly = lyDay(date);
+  // 하루 비교의 작년 날은 lySame (날짜가 정해진 날 · 음력 휴일은 날짜 · 이름으로, 그 밖은 364일 전 — 2026-12-31 사장님) · 올해 누계는 364일
+  const same = lySame(date);
   const pw = addDaysKey(date, -7);
   // 오늘 마감 전 영업정보인 날은 누계를 어제까지 (하루가 안 끝난 숫자를 작년 하루 전체와 견주지 않게)
   const to = opts.cumTo && opts.cumTo < date ? opts.cumTo : date;
@@ -508,7 +511,8 @@ export function dashboard(board: Board, date: string, opts: { cumTo?: string } =
     monthDays: dayKinds(board, m0, to),
     lyMonthDays: to < m0 ? { weekday: 0, holiday: 0 } : dayKinds(board, lyCalendar(m0), lyCalendar(to)),
     lyYear: to < y0 ? board.range(lyDay(y0), addDaysKey(lyDay(y0), -1)) : board.range(lyDay(y0), lyDay(to)),
-    lyDate: ly,
+    lyDate: same.date,
+    lySame: same,
     price: kidsPrice(date),
     cumTo: to,
   };

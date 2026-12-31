@@ -6,7 +6,7 @@
      · 2026-04-01 부터: 네이버 + 키즈 POS 현장 판매 + 이벤트 무료입장 (한가위 등 — POS 0원 쿠폰과 통합데스크 이벤트 수 중 큰 쪽)
      · 2026-03-31 까지 (교환권 방식 — 2025년 · 2026년 1 ~ 3월): 카페에서 쓴 키즈 교환권 장 수
        = 카페 POS 키즈 교환권 사용액 ÷ 그날 교환권 값 (2025-01 평일 2만원 · 그 밖 3만원). 예전엔 입장 발행(네이버 + 현장 구매) 수였음
-   - 일일 = 그날 ↔ 364일 전 (같은 주 · 같은 요일)
+   - 일일 = 그날 ↔ 작년 같은 날 (lySame — 날짜가 정해진 날 · 음력 휴일은 날짜 · 이름으로, 그 밖은 364일 전 같은 요일, 2026-12-31)
      월간 = 이달 1일 ~ 그날 ↔ 작년 같은 달 1일 ~ 같은 날짜 (달력)
      누적 = 올해 1월 1일 ~ 그날 ↔ 364일 전 같은 기간
      (보고 앱 비교 규칙 그대로 — 하루 · 올해 누계는 lyDay, 월간은 lyCalendar · dashboard 와 같음)
@@ -16,6 +16,7 @@
 import { addDays, daysInMonth, lyCalendar, lyDay, monthOf, monthStart } from "./dates";
 import { comparable, kidsPeopleHas, type Board } from "./metrics";
 import { KIDS_SALES_FROM } from "./rules";
+import { lySame } from "./lySame";
 
 /** 한 기간의 입장객 */
 export interface PeopleSum {
@@ -44,7 +45,7 @@ export interface KidsCompare {
   date: string;
   /** 월간 · 누적의 끝 날 (오늘 마감 전이면 어제) */
   cumTo: string;
-  /** 일일 — 그날 ↔ 364일 전 */
+  /** 일일 — 그날 ↔ 작년 같은 날 (lySame) */
   day: PeopleRow;
   /** 월간 — 이달 1일 ~ cumTo ↔ 작년 같은 달 1일 ~ 같은 날짜, lyFull = 작년 그달 전체 */
   month: PeopleRow & { lyFull: PeopleSum; lyFullOk: boolean };
@@ -102,7 +103,7 @@ export function kidsCompare(board: Board, date: string, opts: { cumTo?: string }
   const m0 = monthStart(date);
 
   // 일일
-  const lyD = lyDay(date);
+  const lyD = lySame(date).date;
   const dNow = peopleSum(board, date, date);
   const dLy = peopleSum(board, lyD, lyD);
 

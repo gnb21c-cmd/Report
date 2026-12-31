@@ -9,8 +9,10 @@
    ============================================================ */
 import { addDays, dayRange } from "./dates";
 import { kidsPeopleHas, kidsTickets, type Board } from "./metrics";
+import { lySame } from "./lySame";
 
 /** 작년 같은 날 = 364일 전 (같은 주 · 같은 요일) */
+/** 예전 하루 비교 간격 (364일) — 지금 하루 비교는 lySame (2026-12-31), 남겨 둠 */
 export const LY_DAYS = 364;
 /** 통합데스크 현황이 이만큼(분) 넘게 안 오면 입장 전 수를 모름 */
 export const DESK_PENDING_MAX_MIN = 20;
@@ -62,7 +64,7 @@ export function kidsBand(board: Board, date: string, live: boolean, pending: num
   const m = board.day(date);
   const done = kidsTickets(m);
   const p = live ? pending : 0;
-  const lyDate = addDays(date, -LY_DAYS);
+  const lyDate = lySame(date).date;
   const month = lyDate.slice(0, 7);
   let monthPeople: number | null = null;
   for (const d of dayRange(`${month}-01`, addDays(`${month}-01`, 40)).filter((x) => x.startsWith(month))) {
