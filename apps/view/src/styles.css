@@ -728,6 +728,13 @@ button.stat {
   font-size: calc(min(16px, 3.9vw) * var(--fit, 1));
   min-width: 0;
 }
+/* 여섯 칸 (2026-12-31 — 일마감 전 계좌입출금): 칸 높이는 예전 다섯 칸 때와 같게(390px 폭 41px · 430px 넘으면 42px) → 왼쪽 상자가 한 칸만큼 길어짐 */
+.bars.six {
+  grid-template-rows: repeat(6, minmax(min(42px, 10.6vw), 1fr));
+}
+.bank-bar .bar-label {
+  color: var(--text-secondary);
+}
 .bar {
   display: flex;
   align-items: center;
@@ -2489,3 +2496,15 @@ button.card.people-link {
   font-weight: 700;
   color: var(--cur);
 }
+
+/* 일마감 전 계좌입출금 상세 (2026-12-31) */
+.bank-acc h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 16px; }
+.bank-unset { font-size: 12px; font-weight: 600; color: var(--warn, #b26a00); }
+.bank-tbl { table-layout: fixed; }
+.bank-tbl th:first-child, .bank-tbl tbody td:first-child { width: 26%; }
+.bank-tbl th:nth-child(2) { width: 24%; }
+.bank-tbl th.num, .bank-tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.bank-tbl td.in { color: var(--accent); }
+.bank-tbl td.out { color: var(--cur); }
+.bank-tbl tfoot tr + tr td { border-top: 0; }
+.bank-note { margin: 6px 2px 14px; font-size: 12.5px; color: var(--muted); }

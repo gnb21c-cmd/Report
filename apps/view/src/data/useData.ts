@@ -6,6 +6,7 @@ import { boardKey, deskLiveNow, firebaseConfig, firebaseSource } from "./firebas
 import type { OfficeStatus, Source } from "./source";
 import demoWeatherRaw from "./demoWeather.json";
 import { clearCached, loadCached, local, saveCached } from "./cache";
+import type { LiveBank } from "./bank";
 
 export type Phase = "setup" | "nokey" | "loading" | "ready";
 
@@ -85,7 +86,39 @@ function demoLive(today: string): LiveDoc {
   const at = new Date().toISOString();
   const fix = (p?: StorePart) => (p ? { p: { ...p, teams: sum(p.teamSizes) }, by: "체험판", at } : undefined);
   const naver = r?.naver ? { p: { v: 1 as const, date: today, tickets: r.naver.tickets, newVisitors: r.naver.tickets.map(() => 0), noNew: true }, by: "체험판", at } : undefined;
-  return { date: today, at, cafe: fix(r?.cafe), kids: fix(r?.kids), naver };
+  return { date: today, at, cafe: fix(r?.cafe), kids: fix(r?.kids), naver, bank: demoBank(today) } as LiveDoc;
+}
+
+/** 체험판: 일마감 전 계좌입출금 — 지어낸 시각 · 금액 (날마다 같게, 오늘은 지금 시각까지만) */
+function demoBank(date: string): LiveBank {
+  let seed = Number(date.replace(/-/g, "")) % 9973;
+  const rnd = () => (seed = (seed * 7919 + 13) % 10007) / 10007;
+  const nowHm = date === todayKst() ? new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16) : "23:59";
+  const make = (bank: string, name: string, tail: string, n: number, unset = false) => {
+    const items: [string, "in" | "out", number][] = [];
+    for (let i = 0; i < n; i++) {
+      const m = 9 * 60 + Math.floor(rnd() * 12 * 60);
+      const hm = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+      const kind = rnd() < 0.6 ? "in" : "out";
+      items.push([hm, kind, Math.round((kind === "in" ? 20000 + rnd() * 900000 : 5000 + rnd() * 400000) / 10) * 10]);
+    }
+    const shown = items.filter((x) => x[0] <= nowHm).sort((a, b) => a[0].localeCompare(b[0]));
+    const tot = (k: "in" | "out") => shown.filter((x) => x[1] === k).reduce((a, x) => a + x[2], 0);
+    return { bank, name, tail, unset, items: shown, in: tot("in"), out: tot("out") };
+  };
+  const accounts = [make("nh", "농협은행", "12", 7), make("shinhan", "신한은행", "34", 4), make("shinhan", "신한은행", "56", 1, true)];
+  // 지난 날은 그날 밤 23:50 (한국 시각) 기준
+  const base = date === todayKst() ? Date.now() : Date.parse(`${date}T14:50:00Z`);
+  return {
+    v: 1,
+    date,
+    at: new Date(base).toISOString(),
+    lastSmsAt: new Date(base - 23 * 60e3).toISOString(),
+    phoneAt: new Date(base - 4 * 60e3).toISOString(),
+    in: accounts.reduce((a, x) => a + x.in, 0),
+    out: accounts.reduce((a, x) => a + x.out, 0),
+    accounts,
+  };
 }
 
 /** 폰에 남긴 마감 전 영업정보 — 오늘 · 어제 것만 */
@@ -259,5 +292,15 @@ export function useData() {
     );
   }, []);
 
-  return { ...s, sync, reload };
+  /** 고른 날의 live 문서 한 번 읽기 — 일마감 전 계좌입출금 상세에서 오늘 · 어제가 아닌 날을 볼 때 (2026-12-31, 폰에 쌓지 않음) */
+  const liveOn = useCallback(
+    async (date: string): Promise<LiveDoc | null> => {
+      if (__DEMO__) return date <= todayKst() ? ({ date, at: new Date().toISOString(), bank: demoBank(date) } as LiveDoc) : null;
+      const src = picked.source;
+      return src ? src.live(date) : null;
+    },
+    [picked],
+  );
+
+  return { ...s, sync, reload, liveOn };
 }

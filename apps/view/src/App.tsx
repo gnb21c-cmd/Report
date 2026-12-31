@@ -12,6 +12,8 @@ import { KidsBarsDetail, KidsPeopleDetail, NaverDetail } from "./screens/KidsDet
 import { LogScreen } from "./screens/LogScreen";
 import { InstallBanner } from "./ui/InstallBanner";
 import { CashDetail } from "./screens/CashDetail";
+import { BankDetail } from "./screens/BankDetail";
+import { bankOf } from "./data/bank";
 import { SettleDetail } from "./screens/SettleDetail";
 import { VisitorsDetail } from "./screens/VisitorsDetail";
 import { DayDetail } from "./screens/DayDetail";
@@ -160,7 +162,10 @@ export function App() {
   else if (view.name === "cash") {
     const earlier = [...book.keys()].filter((k) => k <= date).sort().pop() || null;
     body = <CashDetail sum={cashDay?.sum} part={cashDay?.part} carriedFrom={cashDay?.carriedFrom || null} meta={cashDay?.carriedFrom ? undefined : board.report(date)?.meta?.cash} earlier={earlier !== date ? earlier : null} {...nav} />;
-  } else if (view.name === "settings")
+  } else if (view.name === "bank")
+    // 일마감 전 계좌입출금 (2026-12-31 사장님) — 날짜를 넘기면 그날 live 문서를 한 번 읽음 (오늘 · 어제는 갖고 있는 것)
+    body = <BankDetail live={d.live} liveOn={d.liveOn} {...nav} maxDate={today > to ? today : to} />;
+  else if (view.name === "settings")
     body = <LogScreen board={board} latest={latest} onBack={back} />;
   if (body)
     return (
@@ -180,7 +185,7 @@ export function App() {
           {d.error && <div className="banner">{d.error}</div>}
         </header>
         <main className={`content${d.syncing ? " busy" : ""}`}>
-          {d.phase === "loading" && !d.reports.length ? <p className="empty">자료를 받는 중입니다…</p> : <Home d={dashboard(board, date, liveState?.today ? { cumTo: addDays(date, -1) } : {})} open={open} weather={d.weather[date]} cash={cashDay?.sum} cashFrom={cashDay?.carriedFrom} settle={settlements(cashParts, `${date.slice(0, 4)}-01-01`, date)} surveys={d.surveys} revisitOk={d.deskOk} band={band} />}
+          {d.phase === "loading" && !d.reports.length ? <p className="empty">자료를 받는 중입니다…</p> : <Home d={dashboard(board, date, liveState?.today ? { cumTo: addDays(date, -1) } : {})} open={open} weather={d.weather[date]} cash={cashDay?.sum} cashFrom={cashDay?.carriedFrom} settle={settlements(cashParts, `${date.slice(0, 4)}-01-01`, date)} surveys={d.surveys} revisitOk={d.deskOk} band={band} bank={bankOf(d.live[date], date)} />}
         </main>
       </div>
     </LiveCtx.Provider>

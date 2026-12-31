@@ -1,7 +1,9 @@
 /* ============================================================
    대시보드 — 달력에서 고른 마감일의 숫자
    ① 왼쪽 상자: 날씨 네 칸 + 날짜 · 마감일 매출 · 지난주 같은 요일 비교 (→ 하루 상세)
-   ② 오른쪽: 바리스타 · 베이커리 · 키친 · 키즈입장 · 기타 — 왼쪽 상자 높이를 다섯으로 나눈 긴 상자, 금액은 원 단위 (→ 섹터 상세)
+   ② 오른쪽: 바리스타 · 베이커리 · 키친 · 키즈입장 · 기타 — 같은 크기 긴 상자, 금액은 원 단위 (→ 섹터 상세)
+      + 여섯째 '일마감 전 계좌입출금' (2026-12-31 사장님 — 그룹웨어가 은행 문자로 읽은 그날 입출금, → 계좌입출금 상세 screens/BankDetail.tsx).
+      칸이 하나 늘어 왼쪽 상자가 그만큼 위아래로 길어짐 (칸 높이는 예전 다섯 칸 때와 같게 — styles.css .bars.six)
       위치는 마감 전 · 후 모든 날 같게. 글자는 칸에 맞춰(줄 바꿈 · 잘림 없이) 가능한 크게
    ③ 당월 매출 합계 · 전년 동기간 매출 합계 / OO년 총 매출 합계 (→ 누계 상세, 해는 마감일 따라)
    ④ 키즈 칸 (2026-12-01 사장님 — 그룹웨어와 같게): 띠 '아스타나키즈 (예정) 총 이용자수' + 네이버 판매 · 신규예약 · 현장 판매 · 작년 같은 날 (→ 각 상세)
@@ -17,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { WeatherPanel } from "../ui/WeatherPanel";
 import { studyMemo, studyRead } from "../data/firebase";
 import { LiveWarn, useLive } from "../ui/Live";
+import { bankCounts, type LiveBank } from "../data/bank";
 import { useFit } from "../ui/fit";
 import { addDays, BOXES, changePct, comparable, count, hasData, holidayName, kidsTickets, money, revisitOkLine, type DeskRevisitOk, todayKst, pct, SETTLE_LABEL, shortLabel, STORE_LABEL, surveyList, surveyRanked, won, type BoxKey, type CashSummary, type Dashboard, type DayKinds, type DayWeather, type KidsBand, type Metrics, type RevisitStudy, type SettleKind, type SurveyDoc } from "@report/core";
 
@@ -34,7 +37,8 @@ export type View =
   | { name: "settings" }
   | { name: "kidsLive" }
   | { name: "kidsPeople" }
-  | { name: "revisitStudy" };
+  | { name: "revisitStudy" }
+  | { name: "bank" };
 export type Open = (v: View) => void;
 
 export function Delta({ now, before, label, money = true, missing }: { now: number | null; before: number | null; label: string; money?: boolean; missing?: string }) {
@@ -72,7 +76,7 @@ export const BOX_LABEL: Record<BoxKey, string> = { 바리스타: "바리스타",
 
 export type Settle = { total: number; by: Record<SettleKind, number>; days: number };
 
-export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisitOk, band }: { d: Dashboard; open: Open; weather?: DayWeather; cash?: CashSummary; cashFrom?: string | null; settle?: Settle; revisitOk?: DeskRevisitOk | null; surveys?: SurveyDoc | null; band?: KidsBand }) {
+export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisitOk, band, bank }: { d: Dashboard; open: Open; weather?: DayWeather; cash?: CashSummary; cashFrom?: string | null; settle?: Settle; revisitOk?: DeskRevisitOk | null; surveys?: SurveyDoc | null; band?: KidsBand; bank?: LiveBank | null }) {
   const day = d.day;
   const nothing = day.has.cafe + day.has.kids === 0;
   const hol = holidayName(d.date);
@@ -111,7 +115,7 @@ export function Home({ d, open, weather, cash, cashFrom, settle, surveys, revisi
 
       <div className="day-top">
         <DayBox d={d} weather={weather} hol={hol} nothing={nothing} onClick={() => open({ name: "day" })} />
-        <SectorBars d={d} open={open} />
+        <SectorBars d={d} open={open} bank={bank} />
       </div>
 
       {/* 키즈 칸 (섹터 바로 아래) — 그룹웨어 '오늘 실시간정보' 아스타나키즈 칸과 같게 (2026-12-01 사장님: 이벤트 무료입장은 이제 없음 · kidsBand.ts)
@@ -302,13 +306,17 @@ function DayBox({ d, weather, hol, nothing, onClick }: { d: Dashboard; weather?:
   );
 }
 
-/** 오른쪽 긴 상자 다섯 — "바리스타 3,345,000원 (41%)" · 다섯 줄 글자 크기 같게 */
-function SectorBars({ d, open }: { d: Dashboard; open: Open }) {
+/** 오른쪽 긴 상자 여섯 — "바리스타 3,345,000원 (41%)" 다섯 + 일마감 전 계좌입출금 (2026-12-31 사장님) · 여섯 줄 글자 크기 같게
+    계좌입출금 칸은 모든 날 같은 자리 — 그날 은행 문자 건수(오늘 · 어제 문서를 받았을 때), 누르면 시각 · 입금/출금 · 금액 · 합계
+    bank 를 아예 넘기지 않는 화면(undefined — 그룹웨어 영업마감정보가 아직 계좌입출금 상세를 잇지 않았을 때)은 예전처럼 다섯 칸 */
+function SectorBars({ d, open, bank }: { d: Dashboard; open: Open; bank?: LiveBank | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const day = d.day;
-  useFit(ref, [d.date, day.total, ...BOXES.map((b) => day.box[b])]);
+  const on = bank !== undefined;
+  const n = bank ? bankCounts(bank) : null;
+  useFit(ref, [d.date, day.total, ...BOXES.map((b) => day.box[b]), n ? n.in + n.out : -1]);
   return (
-    <div className="bars" role="list" ref={ref}>
+    <div className={`bars${on ? " six" : ""}`} role="list" ref={ref}>
       {BOXES.map((b) => (
         <button key={b} data-fit role="listitem" className="bar tap" onClick={() => open({ name: "sector", box: b })} aria-label={`${b} ${won(day.box[b])}`}>
           <span className="bar-label">{BOX_LABEL[b]}</span>
@@ -318,6 +326,12 @@ function SectorBars({ d, open }: { d: Dashboard; open: Open }) {
           </span>
         </button>
       ))}
+      {on && (
+        <button data-fit role="listitem" className="bar tap bank-bar" onClick={() => open({ name: "bank" })} aria-label={`일마감 전 계좌입출금${n ? ` ${n.in + n.out}건` : ""}`}>
+          <span className="bar-label">일마감 전 계좌입출금</span>
+          <span className="bar-amt">{n ? <span className="bar-pct">{n.in + n.out}건</span> : null}</span>
+        </button>
+      )}
     </div>
   );
 }

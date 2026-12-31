@@ -258,6 +258,14 @@ export async function liveDoc(cfg: FirebaseConfig, board: string, date: string):
       /* 깨진 칸은 검사에서 빠짐 */
     }
   }
+  // 일마감 전 계좌입출금 (2026-12-31) — 조각 {p, by, at} 이 아니라 JSON 글 그대로, 검사는 data/bank.ts bankOf
+  if (f.bank) {
+    try {
+      (doc as LiveDoc & { bank?: unknown }).bank = JSON.parse(f.bank);
+    } catch {
+      /* 깨진 칸은 '받지 못함' */
+    }
+  }
   return doc;
 }
 
