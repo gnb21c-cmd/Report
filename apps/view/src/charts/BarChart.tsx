@@ -27,13 +27,16 @@ export function BarChart(props: {
   below?: { text: string; color: string }[];
   /** 말풍선에 더 적을 줄 (예: 그 시간 매출) */
   tipExtra?: (i: number) => TipRow[];
+  /** 왼쪽 눈금 칸 폭 (긴 눈금 글자 — 예: 7500만) · 아래 줄 글자 크기 (칸이 좁을 때) */
+  padL?: number;
+  belowSize?: number;
 }) {
   const { xs, series } = props;
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const h = props.height ?? 210;
   const belowH = props.below ? 20 : 0;
-  const pad = { l: 44, r: 8, t: props.top ? 22 : 10, b: 22 + belowH };
+  const pad = { l: props.padL ?? 44, r: 8, t: props.top ? 22 : 10, b: 22 + belowH };
   const iw = width - pad.l - pad.r;
   const ih = h - pad.t - pad.b;
   const all = series.flatMap((s) => s.values.filter((v): v is number => v != null));
@@ -91,7 +94,7 @@ export function BarChart(props: {
         })}
         {props.below?.map((b, i) =>
           b.text ? (
-            <text key={i} x={pad.l + i * slot + slot / 2} y={h - 4} textAnchor="middle" className="below" style={{ fill: b.color }}>
+            <text key={i} x={pad.l + i * slot + slot / 2} y={h - 4} textAnchor="middle" className="below" style={{ fill: b.color, ...(props.belowSize ? { fontSize: props.belowSize } : {}) }}>
               {b.text}
             </text>
           ) : null,
