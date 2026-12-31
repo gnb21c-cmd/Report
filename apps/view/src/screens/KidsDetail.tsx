@@ -23,6 +23,7 @@ import {
   pct,
   lyCalendar,
   lyDay as lyOf,
+  lySame,
   shortLabel,
   sum,
   yearMonthly,
@@ -246,8 +247,8 @@ const slotTip = (i: number) => `${NAVER_SLOTS[i]} ~ ${NAVER_SLOTS[i + 1] || "20:
 
 export function NaverDetail(props: { board: Board; onPeople?: () => void } & Nav) {
   const { board, date, onPeople } = props;
-  // 작년 = 364일 전 (같은 주 · 같은 요일)
-  const ly = lyOf(date);
+  // 하루 비교의 작년 날 = lySame (날짜가 정해진 날 · 음력 휴일은 날짜 · 이름으로, 그 밖은 364일 전 — 2026-12-31) · 올해 누계는 364일
+  const ly = lySame(date).date;
   const day = board.day(date);
   const lyDay = board.day(ly);
   const daySlots = naverSlots(board, date, date);
@@ -258,7 +259,7 @@ export function NaverDetail(props: { board: Board; onPeople?: () => void } & Nav
   const month = board.range(monthStart(date), date);
   const lyMonth = board.range(lyCalendar(monthStart(date)), lyCalendar(date));
   const year = board.range(`${date.slice(0, 4)}-01-01`, date);
-  const lyYear = board.range(lyOf(`${date.slice(0, 4)}-01-01`), ly);
+  const lyYear = board.range(lyOf(`${date.slice(0, 4)}-01-01`), lyOf(date));
   const daily = monthDaily(board, "naver", date);
   const monthly = yearMonthly(board, "naver", date);
   const yearly = yearMonthly(board, "naver", date, true);
@@ -483,7 +484,7 @@ function PartsTable({ now, ly, ok, live }: { now: PeopleSum; ly: PeopleSum; ok: 
 }
 
 /** 키즈 입장객 비교 (2026-12-17 사장님) — 첫 화면 키즈 칸 '작년 같은 날'을 누르면
-    작년 · 올해 입장객 총 수를 같은 잣대로: 일일(364일 전) · 월간(작년 같은 달 같은 날짜까지) · 누적(1월 1일부터)
+    작년 · 올해 입장객 총 수를 같은 잣대로: 일일(작년 같은 날) · 월간(작년 같은 달 같은 날짜까지) · 누적(1월 1일부터)
     live = 오늘 마감 전 → 일일은 지금까지 · 월간 · 누적 · 그래프는 어제까지, pending = 입장 전 오늘 네이버 예약 (모르면 null) */
 export function KidsPeopleDetail(props: { board: Board; live?: boolean; pending?: number | null } & Nav) {
   const { board, date, live = false, pending = null } = props;
@@ -558,7 +559,7 @@ export function KidsPeopleDetail(props: { board: Board; live?: boolean; pending?
         >
           <LineChart xs={months} series={lines(k.cumulative.cur, k.cumulative.ly)} xTick={(i) => ((i % 2 === 0 && i !== 10) || i === 11 ? `${i + 1}월` : null)} tipTitle={(i) => `${i + 1}월까지`} fmt={(v) => count(v, "명")} axisFmt={n} selected={m - 1} label="한 해 쌓은 키즈 입장객" />
         </ChartCard>
-        <p className="note center-note">일일은 364일 전(같은 요일) · 월간은 작년 같은 달 같은 날짜까지 · 누적은 작년 같은 기간(364일 전)과 견줌 · 작년 자료가 80%에 못 미치면 견주지 않음</p>
+        <p className="note center-note">일일은 작년 같은 날(날짜가 정해진 날 · 음력 휴일은 날짜 · 이름으로, 그 밖은 364일 전 같은 요일) · 월간은 작년 같은 달 같은 날짜까지 · 누적은 작년 같은 기간(364일 전)과 견줌 · 작년 자료가 80%에 못 미치면 견주지 않음</p>
       </main>
     </>
   );

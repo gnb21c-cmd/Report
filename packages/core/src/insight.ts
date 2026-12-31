@@ -21,6 +21,7 @@ import { wonMan } from "./format";
 import { holidayName, isOffDay, NOT_BREAD } from "./rules";
 import { seasonOf, type WeatherMap } from "./weather";
 import type { Board, BoxKey, Metrics } from "./metrics";
+import { lySame } from "./lySame";
 
 /** 이만큼 넘게 달라야 '달랐다'고 봄 */
 export const GAP = 0.07;
@@ -89,7 +90,8 @@ export function sectorAnalysis(board: Board, date: string, box: BoxKey, weather:
   const base = [1, 2, 3, 4].map((w) => addDays(date, -7 * w)).filter((d) => hasData(board, d, box));
   const baseAvg = mean(base.map((d) => measure(board, d, box)));
   const gap = base.length ? ratio(now, baseAvg) : null;
-  const ly = lyDay(date);
+  const same = lySame(date);
+  const ly = same.date;
   const lyGap = hasData(board, ly, box) ? ratio(now, measure(board, ly, box)) : null;
 
   /* ① 판단 */
@@ -97,7 +99,7 @@ export function sectorAnalysis(board: Board, date: string, box: BoxKey, weather:
   if (gap == null) judge.push(`지난 4주 같은 ${wd}요일 자료가 없어 견줄 수 없습니다.`);
   else {
     const word = Math.abs(gap) < GAP ? "평소 수준" : gap > 0 ? "평소보다 많음" : "평소보다 적음";
-    judge.push(`${word} — 마감일 ${unitText(box, now)}, 지난 ${base.length}주 같은 ${wd}요일 평균 ${unitText(box, baseAvg)} (${pct(gap)})${lyGap != null ? ` · 작년 같은 주 ${wd}요일(${md(ly)})보다 ${pct(lyGap)}` : ""}.`);
+    judge.push(`${word} — 마감일 ${unitText(box, now)}, 지난 ${base.length}주 같은 ${wd}요일 평균 ${unitText(box, baseAvg)} (${pct(gap)})${lyGap != null ? ` · ${same.why === "week" ? `작년 같은 주 ${wd}요일` : same.head}(${md(ly)})보다 ${pct(lyGap)}` : ""}.`);
     const hol = holidayName(date);
     const odd = base.filter((d) => isOffDay(d) !== isOffDay(date));
     const weekend = weekday(date) === 0 || weekday(date) === 6;

@@ -1,11 +1,12 @@
 /* ============================================================
    마감일 비교 — 홈의 '마감일 총 매출' 상자를 누르면
-   마감일 ↔ 작년 같은 주 · 같은 요일 (364일 전)
+   마감일 ↔ 작년 같은 날 (lySame — 날짜가 정해진 날(12-31 · 1-1 · 성탄 …)은 작년 같은 날짜, 음력 휴일은 작년 같은 이름의 날,
+   그 밖은 364일 전 같은 주 · 같은 요일 · 작년 그 날이 공휴일이면 옮김 — 2026-12-31 사장님)
    ① 두 날 총 매출 + 날씨
    ② 섹터별 · 방문인원 · 객단가 · 키즈 입장 비교 표
    ③ 시간대별 총 매출 막대 (회색 = 작년 · 빨강 = 마감일)
    ============================================================ */
-import { changePct, count, dayHourly, hourLabel, HOURS, lyDay, pct, shortLabel, BOXES, won, wonShort, type Board, type WeatherMap } from "@report/core";
+import { changePct, count, dayHourly, hourLabel, HOURS, lySame, pct, shortLabel, BOXES, won, wonShort, type Board, type WeatherMap } from "@report/core";
 import { BarChart } from "../charts/BarChart";
 import { ChartCard, Legend } from "../charts/common";
 import { HeroBox } from "../ui/WeatherPanel";
@@ -59,7 +60,8 @@ function HourTable({ a, b }: { a: number[] | null; b: number[] | null }) {
 
 export function DayDetail(props: { board: Board; weather: WeatherMap } & Nav) {
   const { board, date, weather } = props;
-  const ly = lyDay(date);
+  const same = lySame(date);
+  const ly = same.date;
   const day = board.day(date);
   const last = board.day(ly);
   const ok = last.has.cafe + last.has.kids > 0;
@@ -76,8 +78,8 @@ export function DayDetail(props: { board: Board; weather: WeatherMap } & Nav) {
         <HeroBox label={<>마감일 · {shortLabel(date)}</>} value={has ? won(day.total) : "—"} date={date} w={weather[date]}>
           <Delta now={has ? day.total : null} before={ok ? last.total : null} label={`작년 ${md(ly)}`} missing={`작년 ${md(ly)} 자료 없음`} />
         </HeroBox>
-        <HeroBox label={<>작년 같은 요일 · {shortLabel(ly)}</>} value={ok ? won(last.total) : "자료 없음"} date={ly} w={weather[ly]}>
-          <span className="delta muted">364일 전 = 같은 주 · 같은 요일</span>
+        <HeroBox label={<>{same.head} · {shortLabel(ly)}</>} value={ok ? won(last.total) : "자료 없음"} date={ly} w={weather[ly]}>
+          <span className="delta muted">{same.note}</span>
         </HeroBox>
 
         <section className="card">
