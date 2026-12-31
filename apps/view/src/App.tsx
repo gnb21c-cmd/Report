@@ -1,7 +1,7 @@
 /* 매출 보고 앱 (B) — 설치한 폰 누구나 봄 (로그인 없음)
    첫 화면: 달력 띠 + 대시보드 → 상자를 누르면 상세 → 뒤로(폰의 뒤로 버튼도 됨) */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, applySettings, Board, cashBook, cashOnDay, closedDay, dashboard, dayStage, deskPending, kidsBand, LIVE_SHOW_FROM, liveReport, liveShowToday, liveStale, mergeLive, msUntilKst, settlements, todayKst, withDeskEvents, type CashPart, type DayReport, type LiveKind } from "@report/core";
+import { addDays, applySettings, Board, cashBook, cashOnDay, closedDayAt, dashboard, dayStage, deskPending, kidsBand, LIVE_SHOW_FROM, liveReport, liveShowToday, liveStale, mergeLive, msUntilKst, settlements, todayKst, withDeskEvents, type CashPart, type DayReport, type LiveKind } from "@report/core";
 import { LiveCtx, LiveNote, type LiveState } from "./ui/Live";
 import { useData } from "./data/useData";
 import { CalendarStrip } from "./ui/CalendarStrip";
@@ -43,27 +43,6 @@ export function App() {
     }
     return m;
   }, [d.live, d.reports]);
-  const reports = useMemo(() => {
-    // 키즈 이벤트 무료입장 = max(POS 0원 상품, 통합데스크 이벤트 입장 수) — 통합데스크 2.1~ 매일 20:00 (2026-10-21 사장님)
-    const m = new Map(d.reports.map((r) => [r.date, r]));
-    for (const [date, l] of lives) if (l.provisional.length) m.set(date, l.merged);
-    // 오늘(마감 전)은 자판기 · 네컷 · 주차를 넣지 않음 — 화면 위 안내처럼 다음 날 아침 그날 하루치로 (2026-11-18 사장님: 손으로 돌린
-    // 나이스 수집이 오늘 새벽 매출을 오늘 칸에 넣어 '기타'에 잡혔음)
-    const today = todayKst();
-    const t = m.get(today);
-    if (t?.extra) m.set(today, { ...t, extra: undefined });
-    return withDeskEvents([...m.values()], d.deskEvents);
-  }, [d.reports, lives, d.deskEvents]);
-  // 설정(기간 스티커 · 휴일)을 넣은 뒤 계산 — 설정이 바뀌면 다시
-  const board = useMemo(() => {
-    applySettings(d.settings);
-    return new Board(reports);
-  }, [reports, d.settings]);
-  const present = useMemo(() => {
-    const m = new Map<string, Set<string>>();
-    for (const [date, r] of board.byDate) m.set(date, new Set([r.cafe && "cafe", r.kids && "kids", r.naver && "naver"].filter(Boolean) as string[]));
-    return m;
-  }, [board]);
   // 볼 수 있는 마지막 날 — 확정은 전날 자료가 다음 날 오전 10시부터 (5분마다 다시 봄). 마감 전 영업정보가 있으면 오늘(아침 10시 전에는 어제)까지
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -75,7 +54,36 @@ export function App() {
     const t = setTimeout(() => setNow(Date.now()), msUntilKst(LIVE_SHOW_FROM, new Date(now)) + 1000);
     return () => clearTimeout(t);
   }, [now]);
-  const closed = closedDay(new Date(now));
+  // 마지막 마감일 — 밤 22:00 뒤 그날 마감 자료(확정 카페 · 키즈 · 네이버)가 다 들어오면 오늘 · 자정 뒤 아침 10시 전에도 어제 자료가 다 있으면 어제
+  //   (2026-12-31 사장님 '어. 그렇게 해줘' — 그룹웨어 영업마감정보와 같게: 그날을 마감 정보로 · 기타(자판기 · 네컷 · 주차) 포함 · 비교 보임)
+  const closed = useMemo(() => {
+    const byDate = new Map(d.reports.map((r) => [r.date, r]));
+    return closedDayAt(new Date(now), (k) => {
+      const r = byDate.get(k);
+      return !!(r?.cafe && r?.kids && r?.naver);
+    });
+  }, [d.reports, now]);
+  const reports = useMemo(() => {
+    // 키즈 이벤트 무료입장 = max(POS 0원 상품, 통합데스크 이벤트 입장 수) — 통합데스크 2.1~ 매일 20:00 (2026-10-21 사장님)
+    const m = new Map(d.reports.map((r) => [r.date, r]));
+    for (const [date, l] of lives) if (l.provisional.length) m.set(date, l.merged);
+    // 오늘(마감 전)은 자판기 · 네컷 · 주차를 넣지 않음 — 화면 위 안내처럼 다음 날 아침 그날 하루치로 (2026-11-18 사장님: 손으로 돌린
+    // 나이스 수집이 오늘 새벽 매출을 오늘 칸에 넣어 '기타'에 잡혔음). 밤 마감으로 오늘이 마감이 되면 넣음 (2026-12-31)
+    const today = todayKst(new Date(now));
+    const t = m.get(today);
+    if (t?.extra && today > closed) m.set(today, { ...t, extra: undefined });
+    return withDeskEvents([...m.values()], d.deskEvents);
+  }, [d.reports, lives, d.deskEvents, closed, now]);
+  // 설정(기간 스티커 · 휴일)을 넣은 뒤 계산 — 설정이 바뀌면 다시
+  const board = useMemo(() => {
+    applySettings(d.settings);
+    return new Board(reports);
+  }, [reports, d.settings]);
+  const present = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    for (const [date, r] of board.byDate) m.set(date, new Set([r.cafe && "cafe", r.kids && "kids", r.naver && "naver"].filter(Boolean) as string[]));
+    return m;
+  }, [board]);
   const boardLatest = useMemo(() => board.latest(), [board]);
   const latest = boardLatest && boardLatest > closed ? closed : boardLatest;
   // 자금: 앞 보고의 금일 잔고를 이어서 계산
@@ -121,7 +129,8 @@ export function App() {
 
   const to = liveTop || closed;
   const lv = lives.get(date);
-  const stage = dayStage(date, today);
+  // 밤 마감으로 마감이 된 오늘은 지난 날과 같게 (2026-12-31)
+  const stage = date <= closed ? "closed" : dayStage(date, today);
   // 첫 화면 키즈 칸 (그룹웨어와 같게 — 2026-12-01 사장님): 오늘은 통합데스크 1분 현황으로 입장 전 예약까지 '예정 총 이용자수'
   const pending = stage === "live" ? deskPending(d.deskNaver, today, board.day(date).naver, new Date(now)) : null;
   const band = kidsBand(board, date, stage === "live", pending);

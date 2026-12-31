@@ -89,6 +89,25 @@ export function closedDay(now: Date = new Date()): string {
   return addDays(toKey(k), k.getUTCHours() >= REPORT_OPEN_HOUR ? -1 : -2);
 }
 
+/** 밤 마감 시각 (한국 시간) — 그룹웨어 서버가 22:00 부터 그날 마감(OK포스 · 네이버)을 받음 */
+export const NIGHT_CLOSE_HOUR = 22;
+
+/**
+ * 지금 볼 수 있는 마지막 마감일 — 밤 마감 반영 (2026-12-31 사장님 '어. 그렇게 해줘' — 그룹웨어 영업마감정보 closeCap 과 같게)
+ * - 밤 22:00 뒤 그날 마감 자료가 다 들어오면(full — 확정 보고에 카페 · 키즈 · 네이버) 그날이 마감 → 기타(자판기 · 네컷 · 주차) 포함 · 비교 보임
+ * - 자정 뒤 ~ 아침 10시 전에도 어제 마감 자료가 다 있으면 어제까지 (예전엔 아침 10시까지 '확정 전')
+ * - 다 안 들어왔으면 예전 그대로(closedDay — 오전 10시부터 어제)
+ */
+export function closedDayAt(now: Date, full: (date: string) => boolean): string {
+  const base = closedDay(now);
+  const k = new Date(now.getTime() + 9 * 3600_000);
+  const today = toKey(k);
+  if (today > base && k.getUTCHours() >= NIGHT_CLOSE_HOUR && full(today)) return today;
+  const yesterday = addDays(today, -1);
+  if (yesterday > base && full(yesterday)) return yesterday;
+  return base;
+}
+
 /** 10월 1일 (수) */
 export function shortLabel(key: string): string {
   const [, m, d] = key.split("-").map(Number);
