@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bankCounts, bankOf, kstHm } from "../src/data/bank";
+import { bankOf, bankViewOf, banksOf, kstHm, minus, plus, signed } from "../src/data/bank";
 
 // 일마감 전 계좌입출금 (2026-12-31) — 지어낸 숫자
 const ok = () => ({
@@ -22,7 +22,7 @@ describe("bankOf — live 문서의 bank 칸 검사", () => {
     const b = bankOf(doc(ok()), "2026-12-31")!;
     expect(b.accounts).toHaveLength(2);
     expect(b.accounts[1].unset).toBe(true);
-    expect(bankCounts(b)).toEqual({ in: 2, out: 1 });
+    expect(banksOf(b).map((x) => [x.ins.length, x.outs.length])).toEqual([[1, 1], [1, 0]]);
   });
   it("계좌번호가 없는 문자 (끝자리 빈칸)도 받음", () => {
     const x = ok();
@@ -53,5 +53,38 @@ describe("bankOf — live 문서의 bank 칸 검사", () => {
     expect(kstHm("2026-12-31T05:02:00.000Z", "2026-12-31")).toBe("14:02");
     expect(kstHm("2026-12-30T14:50:00.000Z", "2026-12-31")).toBe("12/30 23:50");
     expect(kstHm(null)).toBe("—");
+  });
+});
+
+describe("banksOf — 계좌별 → 은행별 (그룹웨어 BankLive banksOf 와 같게)", () => {
+  it("농협 · 신한은 자료가 없어도 0원으로 늘 · 기업은 거래가 있을 때만", () => {
+    expect(banksOf(null).map((b) => [b.bank, b.in, b.out])).toEqual([["nh", 0, 0], ["shinhan", 0, 0]]);
+    const x = ok();
+    x.accounts.push({ bank: "ibk", name: "기업은행", tail: "78", unset: false, items: [["10:00", "out", 200]], in: 0, out: 200 });
+    x.out = 500;
+    const bs = banksOf(bankOf(doc(x), "2026-12-31"));
+    expect(bs.map((b) => b.bank)).toEqual(["nh", "shinhan", "ibk"]);
+    expect(bs[2]).toMatchObject({ in: 0, out: 200, many: false });
+  });
+  it("같은 은행 계좌가 둘이면 합치고 시각 순 · 계좌 끝자리 칸을 보임", () => {
+    const x = ok();
+    x.accounts[1] = { bank: "nh", name: "농협은행", tail: "", unset: true, items: [["08:30", "in", 500]], in: 500, out: 0 };
+    const [nh, sh] = banksOf(bankOf(doc(x), "2026-12-31"));
+    expect(nh.ins.map((r) => [r.time, r.amount, r.tail])).toEqual([["08:30", 500, ""], ["09:47", 1000, "12"]]);
+    expect(nh).toMatchObject({ in: 1500, out: 300, many: true, unset: true });
+    expect(sh).toMatchObject({ in: 0, out: 0, many: false });
+  });
+  it("부호 — 0 이면 부호 없이 '0원'", () => {
+    expect([plus(1000), plus(0), minus(300), minus(0), signed(-5), signed(0)]).toEqual(["+1,000원", "0원", "−300원", "0원", "−5원", "0원"]);
+  });
+  it("상태 — 받는 중 · 못 받음 · 조각 없음 · 모양 틀림 · 맞음", () => {
+    expect(bankViewOf(undefined, "2026-12-31").state).toBe("loading");
+    expect(bankViewOf({ doc: null, error: "x" }, "2026-12-31").state).toBe("error");
+    expect(bankViewOf({ doc: null }, "2026-12-31").state).toBe("none");
+    expect(bankViewOf({ doc: { date: "2026-12-31" } as never }, "2026-12-31").state).toBe("none");
+    const bad = ok();
+    bad.in = 7;
+    expect(bankViewOf({ doc: doc(bad) }, "2026-12-31").state).toBe("bad");
+    expect(bankViewOf({ doc: doc(ok()) }, "2026-12-31").state).toBe("ok");
   });
 });

@@ -728,12 +728,41 @@ button.stat {
   font-size: calc(min(16px, 3.9vw) * var(--fit, 1));
   min-width: 0;
 }
-/* 여섯 칸 (2026-12-31 — 일마감 전 계좌입출금): 칸 높이는 예전 다섯 칸 때와 같게(390px 폭 41px · 430px 넘으면 42px) → 왼쪽 상자가 한 칸만큼 길어짐 */
-.bars.six {
-  grid-template-rows: repeat(6, minmax(min(42px, 10.6vw), 1fr));
+/* 은행 칸 (2026-12-31 사장님) — 위 두 상자 바로 아래 한 줄에 [농협은행] [신한은행] (폭은 위 왼쪽 상자 · 오른쪽 긴 상자와 같게)
+   칸마다 두 줄: 윗줄 입금 +금액(초록) · 아랫줄 출금 −금액(빨강), 0 이면 흐린 '0원'. 글자는 긴 상자와 같은 크기에서 넘치면 함께 줄임(--fit) */
+.bank-row {
+  display: grid;
+  grid-template-columns: minmax(0, 47fr) minmax(0, 53fr);
+  gap: 6px;
+  margin-top: 6px;
+  font-size: calc(min(16px, 3.9vw) * var(--fit, 1));
 }
-.bank-bar .bar-label {
+.bar.bank-box {
+  padding-top: 0.35em;
+  padding-bottom: 0.35em;
+}
+.bank-lines {
+  display: grid;
+  justify-items: end;
+  line-height: 1.3;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.bank-lines small {
+  font-size: 0.8em;
+  font-weight: 500;
   color: var(--text-secondary);
+}
+/* 입금 초록 · 출금 빨강 (그룹웨어와 같게) — 자금 상세의 .in(파랑) · .out 과 섞이지 않게 이름을 따로 */
+.bk-in {
+  color: var(--good);
+}
+.bk-out {
+  color: var(--bad);
+}
+.bk-zero {
+  color: var(--text-secondary);
+  font-weight: 500;
 }
 .bar {
   display: flex;
@@ -2497,14 +2526,15 @@ button.card.people-link {
   color: var(--cur);
 }
 
-/* 일마감 전 계좌입출금 상세 (2026-12-31) */
-.bank-acc h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 16px; }
-.bank-unset { font-size: 12px; font-weight: 600; color: var(--warn, #b26a00); }
+/* 은행 화면 (2026-12-31) — 그 은행 입금 내역 · 출금 내역 따로 (그룹웨어 BankSheet 와 같은 내용) */
+.bank-detail .bank-when { margin: 0 2px 8px; font-size: 13px; color: var(--muted); }
+.bank-detail .bank-total { display: grid; gap: 4px; }
+.bank-detail .bank-total > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 600; }
+.bank-detail .bank-total b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.bank-detail .bank-total .net { padding-top: 6px; margin-top: 2px; border-top: 1px solid var(--grid); }
+.bank-detail .bank-total .net b { font-size: 17px; }
+.bank-detail h2 { font-size: 16px; }
+.bank-unset { margin: 0 2px 8px; font-size: 12.5px; color: var(--muted); }
 .bank-tbl { table-layout: fixed; }
-.bank-tbl th:first-child, .bank-tbl tbody td:first-child { width: 26%; }
-.bank-tbl th:nth-child(2) { width: 24%; }
 .bank-tbl th.num, .bank-tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
-.bank-tbl td.in { color: var(--accent); }
-.bank-tbl td.out { color: var(--cur); }
-.bank-tbl tfoot tr + tr td { border-top: 0; }
 .bank-note { margin: 6px 2px 14px; font-size: 12.5px; color: var(--muted); }

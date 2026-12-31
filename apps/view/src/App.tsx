@@ -1,7 +1,7 @@
 /* 매출 보고 앱 (B) — 설치한 폰 누구나 봄 (로그인 없음)
    첫 화면: 달력 띠 + 대시보드 → 상자를 누르면 상세 → 뒤로(폰의 뒤로 버튼도 됨) */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, applySettings, Board, cashBook, cashOnDay, closedDay, dashboard, dayStage, deskPending, kidsBand, LIVE_SHOW_FROM, liveReport, liveShowToday, liveStale, mergeLive, msUntilKst, settlements, todayKst, withDeskEvents, type CashPart, type DayReport, type LiveKind } from "@report/core";
+import { addDays, applySettings, Board, cashBook, cashOnDay, closedDay, dashboard, dayStage, deskPending, kidsBand, LIVE_SHOW_FROM, liveReport, liveShowToday, liveStale, mergeLive, msUntilKst, settlements, todayKst, withDeskEvents, type CashPart, type DayReport, type LiveDoc, type LiveKind } from "@report/core";
 import { LiveCtx, LiveNote, type LiveState } from "./ui/Live";
 import { useData } from "./data/useData";
 import { CalendarStrip } from "./ui/CalendarStrip";
@@ -13,7 +13,7 @@ import { LogScreen } from "./screens/LogScreen";
 import { InstallBanner } from "./ui/InstallBanner";
 import { CashDetail } from "./screens/CashDetail";
 import { BankDetail } from "./screens/BankDetail";
-import { bankOf } from "./data/bank";
+import { bankViewOf, LIVE_BANK_FROM, type BankView } from "./data/bank";
 import { SettleDetail } from "./screens/SettleDetail";
 import { VisitorsDetail } from "./screens/VisitorsDetail";
 import { DayDetail } from "./screens/DayDetail";
@@ -88,6 +88,30 @@ export function App() {
   const liveTop = [today, addDays(today, -1)].find((k) => k > closed && (k === today ? liveShowToday(new Date(now)) || !!lives.get(k)?.report : !!lives.get(k)?.report || !!board.report(k)));
   const top = liveTop || latest;
   const [date, setDate] = useState<string>(top || closed);
+  // 은행 칸 (2026-12-31 사장님) — 그날 live 문서의 bank 조각. 오늘 · 어제는 5분마다 받는 문서 그대로, 그 앞 날은 처음 볼 때 한 번 읽음 (폰에 안 쌓음)
+  const [liveMore, setLiveMore] = useState<Record<string, { doc: LiveDoc | null; error?: string }>>({});
+  const asked = useRef(new Set<string>());
+  const bankFrom = __DEMO__ ? "2026-01-01" : LIVE_BANK_FROM;
+  const wantLive = useCallback(
+    (k: string) => {
+      const t = todayKst();
+      // 오늘 · 어제는 5분마다 받는 문서(syncLive)가 맡음 — 체험판은 그것이 없어 여기서
+      if (k < bankFrom || k > t || (!__DEMO__ && k >= addDays(t, -1)) || k in d.live || asked.current.has(k)) return;
+      asked.current.add(k);
+      d.liveOn(k).then(
+        (doc) => setLiveMore((m) => ({ ...m, [k]: { doc } })),
+        (e) => setLiveMore((m) => ({ ...m, [k]: { doc: null, error: e instanceof Error ? e.message : String(e) } })),
+      );
+    },
+    [d.live, d.liveOn, bankFrom],
+  );
+  const bankFor = useCallback(
+    (k: string): BankView | undefined => {
+      if (k < bankFrom || k > todayKst()) return undefined;
+      return bankViewOf(k in d.live ? { doc: d.live[k] } : liveMore[k], k);
+    },
+    [d.live, liveMore, bankFrom],
+  );
   // 주소 끝 #study = 재방문 자세히 분석 화면으로 바로 (키즈 포스 PC 에서 링크 하나로 열게, 2026-11-14 사장님)
   const [view, setView] = useState<View>(() => (location.hash === "#study" ? { name: "revisitStudy" } : { name: "home" }));
   const homeScroll = useRef(0);
@@ -96,6 +120,8 @@ export function App() {
   useEffect(() => {
     if (top) setDate(top);
   }, [top]);
+  // 첫 화면에서 고른 날의 은행 칸 — 오늘 · 어제가 아니면 그날 문서를 한 번 읽음
+  useEffect(() => wantLive(date), [date, wantLive]);
 
   // 폰의 뒤로 버튼 = 앱 안에서 뒤로
   useEffect(() => {
@@ -163,8 +189,8 @@ export function App() {
     const earlier = [...book.keys()].filter((k) => k <= date).sort().pop() || null;
     body = <CashDetail sum={cashDay?.sum} part={cashDay?.part} carriedFrom={cashDay?.carriedFrom || null} meta={cashDay?.carriedFrom ? undefined : board.report(date)?.meta?.cash} earlier={earlier !== date ? earlier : null} {...nav} />;
   } else if (view.name === "bank")
-    // 일마감 전 계좌입출금 (2026-12-31 사장님) — 날짜를 넘기면 그날 live 문서를 한 번 읽음 (오늘 · 어제는 갖고 있는 것)
-    body = <BankDetail live={d.live} liveOn={d.liveOn} {...nav} maxDate={today > to ? today : to} />;
+    // 은행 입출금 (2026-12-31 사장님) — 그 은행 입금 내역 · 출금 내역, 날짜를 넘기면 그날 live 문서를 한 번 읽음 (오늘 · 어제는 갖고 있는 것)
+    body = <BankDetail bank={view.bank} view={bankFor} want={wantLive} {...nav} maxDate={today > to ? today : to} />;
   else if (view.name === "settings")
     body = <LogScreen board={board} latest={latest} onBack={back} />;
   if (body)
@@ -185,7 +211,7 @@ export function App() {
           {d.error && <div className="banner">{d.error}</div>}
         </header>
         <main className={`content${d.syncing ? " busy" : ""}`}>
-          {d.phase === "loading" && !d.reports.length ? <p className="empty">자료를 받는 중입니다…</p> : <Home d={dashboard(board, date, liveState?.today ? { cumTo: addDays(date, -1) } : {})} open={open} weather={d.weather[date]} cash={cashDay?.sum} cashFrom={cashDay?.carriedFrom} settle={settlements(cashParts, `${date.slice(0, 4)}-01-01`, date)} surveys={d.surveys} revisitOk={d.deskOk} band={band} bank={bankOf(d.live[date], date)} />}
+          {d.phase === "loading" && !d.reports.length ? <p className="empty">자료를 받는 중입니다…</p> : <Home d={dashboard(board, date, liveState?.today ? { cumTo: addDays(date, -1) } : {})} open={open} weather={d.weather[date]} cash={cashDay?.sum} cashFrom={cashDay?.carriedFrom} settle={settlements(cashParts, `${date.slice(0, 4)}-01-01`, date)} surveys={d.surveys} revisitOk={d.deskOk} band={band} bank={bankFor(date)} />}
         </main>
       </div>
     </LiveCtx.Provider>
