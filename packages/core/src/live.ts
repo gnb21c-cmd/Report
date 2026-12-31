@@ -118,16 +118,103 @@ export function deskNaverPart(desk: DeskLive | null, date: string, now: Date = n
   return { part: { v: 1, date, tickets, newVisitors: NAVER_SLOTS.map(() => 0), noNew: true }, why: "" };
 }
 
+/* ---------- 오늘 계좌 입출금 (마감 전) — bank 조각 (2026-12-31 사장님) ----------
+   그룹웨어 서버가 법인폰 은행 문자로 받은 오늘 입출금을 live/{오늘} 의 bank 칸에 씀 (문자가 올 때 · 1분 차례에서 바뀌었을 때)
+   → b 첫 화면 '일마감 전 계좌입출금' 칸 · 목록 창 (보고/제빵 세션), 그룹웨어 첫 화면 은행 칸과 같은 자료
+   숫자 · 시각만 — 거래처 · 적요 · 잔액 · 문자 원문 · 계좌번호(끝자리 말고)는 넣지 않음. 오늘 거래가 없어도 빈 계좌 목록 · 마지막 문자 시각과 함께 씀 */
+/** 은행 (그룹웨어 rules/bankSms.ts BANKS 와 같음) — 이름은 이 목록 그대로만 */
+export const LIVE_BANK_NAMES: Readonly<Record<string, string>> = { nh: "농협은행", shinhan: "신한은행", ibk: "기업은행" };
+export const LIVE_BANK_MAX_ACCOUNTS = 6;
+export const LIVE_BANK_MAX_ITEMS = 400;
+export type LiveBankSide = "in" | "out";
+/** 한 계좌 — items = [한국 시각 "HH:MM", 입금/출금, 금액(양의 정수)] 시각 순 · in · out = 그 합 */
+export interface LiveBankAccount {
+  bank: string;
+  name: string;
+  /** 계좌 끝자리 숫자 2 ~ 4자리 ("" = 문자에 계좌번호가 없음) */
+  tail: string;
+  /** 그룹웨어에서 자금요약 줄을 아직 안 정한 계좌 */
+  unset: boolean;
+  items: [string, LiveBankSide, number][];
+  in: number;
+  out: number;
+}
+export interface LiveBank {
+  v: 1;
+  date: string;
+  /** 서버가 이 조각을 만든 때 (ISO) */
+  at: string;
+  /** 오늘 은행 문자를 마지막으로 받은 때 · 법인폰 마지막 소식 (ISO · 모르면 null) */
+  lastSmsAt: string | null;
+  phoneAt: string | null;
+  in: number;
+  out: number;
+  accounts: LiveBankAccount[];
+}
+const isAmount = (x: unknown) => typeof x === "number" && Number.isInteger(x) && x > 0;
+const isTotal = (x: unknown) => typeof x === "number" && Number.isInteger(x) && x >= 0;
+const isIsoOrNull = (x: unknown) => x === null || (typeof x === "string" && x.length <= 40 && !Number.isNaN(Date.parse(x)));
+
+/** bank 조각 검사 — 문제 목록 (없으면 []). 틀리면 b 는 그 칸을 보이지 않음 */
+export function checkLiveBank(p: LiveBank, date: string): string[] {
+  const e: string[] = [];
+  if (!p || typeof p !== "object") return ["조각이 없음"];
+  const extra = Object.keys(p).filter((k) => !["v", "date", "at", "lastSmsAt", "phoneAt", "in", "out", "accounts"].includes(k));
+  if (extra.length) e.push(`정해지지 않은 칸 (${extra.join(",")})`);
+  if (p.v !== 1) e.push("모양 번호가 다름");
+  if (p.date !== date) e.push(`날짜가 다름 (${p.date})`);
+  if (!isIsoOrNull(p.at) || p.at === null) e.push("만든 시각이 없음");
+  if (!isIsoOrNull(p.lastSmsAt) || !isIsoOrNull(p.phoneAt)) e.push("마지막 문자 · 폰 소식 시각 모양이 다름");
+  if (!Array.isArray(p.accounts) || p.accounts.length > LIVE_BANK_MAX_ACCOUNTS) return [...e, `계좌 목록 모양이 다름 (${LIVE_BANK_MAX_ACCOUNTS}개까지)`];
+  let tin = 0;
+  let tout = 0;
+  p.accounts.forEach((a, n) => {
+    const at = `계좌 ${n + 1}`;
+    if (!a || typeof a !== "object") return void e.push(`${at}: 모양이 다름`);
+    const ex = Object.keys(a).filter((k) => !["bank", "name", "tail", "unset", "items", "in", "out"].includes(k));
+    if (ex.length) e.push(`${at}: 정해지지 않은 칸 (${ex.join(",")})`);
+    if (!LIVE_BANK_NAMES[a.bank] || a.name !== LIVE_BANK_NAMES[a.bank]) e.push(`${at}: 은행 이름이 목록과 다름`);
+    if (typeof a.tail !== "string" || !/^(\d{2,4})?$/.test(a.tail)) e.push(`${at}: 계좌 끝자리가 숫자 2 ~ 4자리가 아님`);
+    if (typeof a.unset !== "boolean") e.push(`${at}: unset 이 참/거짓이 아님`);
+    if (!Array.isArray(a.items) || a.items.length > LIVE_BANK_MAX_ITEMS) return void e.push(`${at}: 거래 목록 모양이 다름 (${LIVE_BANK_MAX_ITEMS}개까지)`);
+    let si = 0;
+    let so = 0;
+    for (const it of a.items) {
+      if (!Array.isArray(it) || it.length !== 3 || typeof it[0] !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(it[0]) || (it[1] !== "in" && it[1] !== "out") || !isAmount(it[2])) {
+        e.push(`${at}: 거래 줄 모양이 다름`);
+        break;
+      }
+      if (it[1] === "in") si += it[2];
+      else so += it[2];
+    }
+    if (!isTotal(a.in) || !isTotal(a.out) || a.in !== si || a.out !== so) e.push(`${at}: 입금 · 출금 합계가 줄 합과 다름`);
+    tin += si;
+    tout += so;
+  });
+  if (!isTotal(p.in) || !isTotal(p.out) || p.in !== tin || p.out !== tout) e.push("전체 입금 · 출금 합계가 계좌 합과 다름");
+  if (hasPhone(p)) e.push("개인정보(전화번호)로 보이는 글이 있음");
+  return e;
+}
+
+/** live 문서의 bank 조각 — 검사를 통과하면 bank, 아니면 null · 까닭 (조각이 없으면 둘 다 null) */
+export function liveBankOf(doc: LiveDoc | null | undefined, date: string): { bank: LiveBank | null; problem: string | null } {
+  const x = doc?.bank;
+  if (!x) return { bank: null, problem: null };
+  const bad = checkLiveBank(x.p, date);
+  return bad.length ? { bank: null, problem: `계좌 입출금: ${bad.join(" · ")}` } : { bank: x.p, problem: null };
+}
+
 type Piece<T> = { p: T; at?: string; by?: string } | undefined;
 export type LiveKind = "cafe" | "kids" | "naver";
 
-/** live/{날짜} 문서 (칸마다 조각 JSON 을 푼 것) */
+/** live/{날짜} 문서 (칸마다 조각 JSON 을 푼 것) — bank 는 보고 계산(liveReport)에 안 들어가는 따로 칸 (liveBankOf) */
 export interface LiveDoc {
   date: string;
   at?: string;
   cafe?: Piece<StorePart>;
   kids?: Piece<StorePart>;
   naver?: Piece<NaverPart>;
+  bank?: Piece<LiveBank>;
 }
 
 /** live 문서 → 그날 보고 (검사를 통과한 조각만) · 문제 목록 · 받은 시각
